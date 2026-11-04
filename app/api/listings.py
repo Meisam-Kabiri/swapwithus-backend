@@ -25,7 +25,6 @@ from app.models.clothing_listing import (ClothingListingCreate, ClothingListingR
                                          ClothingListingUpdate)
 from app.models.home_listing import HomeListingCreate, HomeListingResponse, HomeListingUpdate
 from app.models.image import ImageMetadataCollection
-from app.models.user import FirebaseUserUpsert
 from app.services.gcp_image_service import (delete_all_images_from_storage,
                                             delete_image_from_storage, upload_photo_to_storage)
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
@@ -159,12 +158,8 @@ async def create_listing(
             listing_data = CaravanListingCreate.model_validate_json(listing)
             listing_data_dict = listing_data.model_dump(exclude_none=True, exclude_unset=True)
 
-        user_data = FirebaseUserUpsert.model_validate_json(listing)
-        user_data_dict = user_data.model_dump(exclude_none=True, exclude_unset=True)
-
-        # The owner is whoever the login token says, never what the request body claims
+        # The owner is whoever the login token says
         listing_data_dict["owner_firebase_uid"] = user_uid
-        user_data_dict["owner_firebase_uid"] = user_uid
 
         metadata_collection = ImageMetadataCollection.model_validate_json(listing)
         metadata_collection_dict = metadata_collection.model_dump(exclude_none=True)
@@ -247,7 +242,7 @@ async def create_listing(
     image_table_records = []
     for index, metadata in enumerate(images_metadata):
         image_record = metadata.copy()
-        image_record["owner_firebase_uid"] = user_data_dict.get("owner_firebase_uid")
+        image_record["owner_firebase_uid"] = user_uid
         image_record["listing_id"] = generated_listing_id
         image_record["category"] = category
         public_url = uploaded_urls[index]
@@ -298,8 +293,8 @@ async def create_listing(
                         create_user_query,
                         user_uid,
                         firebase_user.email,
-                        user_data_dict.get("name"),
-                        user_data_dict.get("profile_image"),
+                        firebase_user.name,
+                        firebase_user.picture,
                     )
 
                 # Create listing - build query without executing
@@ -560,8 +555,7 @@ async def update_home_listing(
         listing_data = CaravanListingUpdate.model_validate_json(listing)
         listing_data_dict = listing_data.model_dump(exclude_none=True)
 
-    # An update can't change who owns a listing or which listing it is
-    listing_data_dict.pop("owner_firebase_uid", None)
+    # An update can't change which listing it is
     listing_data_dict.pop("listing_id", None)
 
     metadata_collection = ImageMetadataCollection.model_validate_json(listing)

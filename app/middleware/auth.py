@@ -23,6 +23,8 @@ class FirebaseUser:
     uid: str
     email: str | None  # Some logins, such as a phone-only Facebook account, have no email
     email_verified: bool
+    name: str | None = None  # Not every login has a name or picture
+    picture: str | None = None
 
 
 def _decode_firebase_token(request: Request) -> dict:
@@ -56,6 +58,8 @@ def get_firebase_user(request: Request) -> FirebaseUser:
         uid=decoded_token["uid"],
         email=decoded_token.get("email"),
         email_verified=decoded_token.get("email_verified", False),
+        name=decoded_token.get("name"),
+        picture=decoded_token.get("picture"),
     )
 
 
@@ -70,15 +74,3 @@ def get_optional_firebase_uid(request: Request) -> str | None:
         return None
 
 
-def verify_user_owns_resource(request: Request, claimed_uid: str):
-    """
-    Verify that the authenticated user matches the claimed UID
-    """
-    actual_uid = extract_firebase_user_uid(request)
-
-    if actual_uid != claimed_uid:
-        raise HTTPException(
-            status_code=403, detail="You don't have permission to access this resource"
-        )
-
-    return actual_uid

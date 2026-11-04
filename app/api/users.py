@@ -7,7 +7,7 @@ from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.constants import ACCOUNT_HAS_NO_EMAIL
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
-                                 get_optional_firebase_uid, verify_user_owns_resource)
+                                 get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
 from app.models.user import UserCreate, UserUpdate
 from app.services.gcp_image_service import delete_all_images_from_storage
@@ -255,17 +255,14 @@ async def create_user(
 
     Called after Firebase signup (email/password, Google, or Facebook).
     Verifies Firebase token and creates user record in database.
-    The email and its verified status come from the token, never the request.
+    The UID, email and verified status come from the token, never the request.
     """
-    # Verify the token UID matches the user being created
-    if user.owner_firebase_uid != firebase_user.uid:
-        raise HTTPException(403, "Cannot create user account for another user")
-
     if not firebase_user.email:
         raise HTTPException(400, ACCOUNT_HAS_NO_EMAIL)
 
     try:
         user_dict = user.model_dump()
+        user_dict["owner_firebase_uid"] = firebase_user.uid
         user_dict["email"] = firebase_user.email
         user_dict["is_email_verified"] = firebase_user.email_verified
 
@@ -289,13 +286,13 @@ async def create_user(
         raise HTTPException(status_code=500, detail="Failed to create user. Please try again.")
 
 
-# DELETE /{uid} (Delete Account)
-@router.delete("/{uid}")
+@router.delete("/me")
 @limiter.limit("3/hour")
-async def delete_user(request: Request, uid: str):
-    # Verify user can only delete their own account
-    verify_user_owns_resource(request, uid)
-
+async def delete_my_account(
+    request: Request,
+    uid: str = Depends(extract_firebase_user_uid),
+):
+    """Delete the logged-in user's account. UID is extracted from Firebase token."""
     try:
         async with get_pool_from_request(request).acquire() as conn:
             # First delete user's listings (if any)
@@ -342,43 +339,3 @@ async def delete_user(request: Request, uid: str):
     except Exception as e:
         logger.error(f"Error deleting user {uid}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete user. Please try again.")
-
-
-@router.patch("/{uid}")
-@limiter.limit("10/minute")
-async def update_user(request: Request, uid: str, user: UserUpdate):
-
-    # Verify user can only update their own account
-    verify_user_owns_resource(request, uid)
-    query = """   UPDATE users
-                SET
-                name = $1,
-                phone_country_code = $2,
-                phone_number = $3,
-                linkedin_url = $4,
-                instagram_id = $5,
-                facebook_id = $6,
-                profile_image = $7,
-                updated_at = NOW()
-                WHERE owner_firebase_uid = $8 """
-    user_dict = user.model_dump(exclude_none=True)
-    logger.info(f"Updating user {uid} with fields: {list(user_dict.keys())}")
-    try:
-        async with get_pool_from_request(request).acquire() as conn:
-            result = await conn.execute(
-                query,
-                user_dict.get("name"),
-                user_dict.get("phone_country_code"),
-                user_dict.get("phone_number"),
-                user_dict.get("linkedin_url"),
-                user_dict.get("instagram_id"),
-                user_dict.get("facebook_id"),
-                user_dict.get("profile_image"),
-                uid,
-            )
-            if result == "UPDATE 0":
-                raise HTTPException(status_code=404, detail="User not found")
-            logger.info(f"Successfully updated user: {uid}")
-            return JSONResponse(status_code=200, content={"message": "User updated successfully"})
-    except Exception as e:
-        logger.error(f"Error updating user {uid}: {type(e).__name__}: {str(e)}", exc_info=True)

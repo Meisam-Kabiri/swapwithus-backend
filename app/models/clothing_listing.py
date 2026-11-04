@@ -14,8 +14,6 @@ class ClothingListingCreate(BaseModel):
     # Primary key (will be generated as UUID in backend)
     listing_id: UUID | None = None
 
-    # Owner (Required)
-    owner_firebase_uid: str
 
     # Basic Info (Required)
     title: Annotated[str, Field(max_length=200, min_length=1)]
@@ -65,6 +63,7 @@ class ClothingListingCreate(BaseModel):
 class ClothingListingResponse(ClothingListingCreate):
     """Clothing listing with images for API responses"""
 
+    owner_firebase_uid: str
     images: List[ImageMetadataItem] | None = Field(default_factory=list)
 
     @field_validator("images", mode="before")

@@ -351,14 +351,12 @@ async def test_new_listing_saves_owner_details_on_users_only(create_db_pool, cat
 
     owner = f"new_owner_{uuid4()}"
     email = f"{uuid4().hex}@example.com"
-    app.dependency_overrides[get_firebase_user] = lambda: FirebaseUser(owner, email, True)
+    app.dependency_overrides[get_firebase_user] = lambda: FirebaseUser(
+        owner, email, True, "Ada Lovelace", "https://cdn.test/ada.jpg"
+    )
     listing = factory.build().model_dump(mode="json", exclude={"listing_id"})
     listing.update(
         category=category,
-        owner_firebase_uid=owner,
-        email=email,
-        name="Ada Lovelace",
-        profileImage="https://cdn.test/ada.jpg",
         imagesMetadata=[{"tag": "front", "caption": "x", "isHero": True, "sortOrder": 0}],
     )
 

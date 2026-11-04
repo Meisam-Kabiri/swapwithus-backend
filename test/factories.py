@@ -26,8 +26,6 @@ class UserCreateFactory(ModelFactory[UserCreate]):
     __model__ = UserCreate
     __check_model__ = False  # Suppress deprecation warning
 
-    # Generate realistic Firebase UID (28 chars, matching Firebase UID format)
-    owner_firebase_uid = Use(lambda: uuid4().hex[:20])
 
 
 class HomeListingCreateFactory(ModelFactory[HomeListingCreate]):
@@ -38,7 +36,6 @@ class HomeListingCreateFactory(ModelFactory[HomeListingCreate]):
 
     # Only override fields that polyfactory can't handle properly
     email = Use(lambda: fake.email())
-    owner_firebase_uid = Use(lambda: uuid4().hex[:20])
 
 
 class HomeListingUpdateCreateFactoryDict:
@@ -101,8 +98,6 @@ class BookListingCreateFactory(ModelFactory[BookListingCreate]):
     __model__ = BookListingCreate
     __check_model__ = False  # Suppress deprecation warning
 
-    # Only override fields that polyfactory can't handle properly
-    owner_firebase_uid = Use(lambda: uuid4().hex[:20])
 
 
 class BookListingResponseFactory(ModelFactory[BookListingResponse]):
@@ -118,8 +113,6 @@ class CaravanListingCreateFactory(ModelFactory[CaravanListingCreate]):
     __model__ = CaravanListingCreate
     __check_model__ = False
 
-    # Only override fields that polyfactory can't handle properly
-    owner_firebase_uid = Use(lambda: uuid4().hex[:20])
 
 
 class CaravanListingResponseFactory(ModelFactory[CaravanListingResponse]):
@@ -135,8 +128,6 @@ class ClothingListingCreateFactory(ModelFactory[ClothingListingCreate]):
     __model__ = ClothingListingCreate
     __check_model__ = False
 
-    # Only override fields that polyfactory can't handle properly
-    owner_firebase_uid = Use(lambda: uuid4().hex[:20])
 
 
 class ClothingListingResponseFactory(ModelFactory[ClothingListingResponse]):

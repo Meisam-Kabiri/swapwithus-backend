@@ -29,8 +29,6 @@ class HomeListingCreate(BaseModel):
     # Primary key (will be generated as UUID in backend)
     listing_id: UUID | None = None
 
-    # Owner (Required)
-    owner_firebase_uid: str
 
     # Step 1: Property Type (Optional)
     accommodation_type: Literal["entire_place", "private_room"]
@@ -99,6 +97,7 @@ class HomeListingCreate(BaseModel):
 class HomeListingResponse(HomeListingCreate):
     """Home listing with images for API responses"""
 
+    owner_firebase_uid: str
     images: List[ImageMetadataItem] | None = Field(default_factory=list)
 
     @field_validator("images", mode="before")

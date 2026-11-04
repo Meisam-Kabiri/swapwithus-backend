@@ -14,8 +14,6 @@ class BookListingCreate(BaseModel):
     # Primary key (will be generated as UUID in backend)
     listing_id: UUID | None = None
 
-    # Owner (Required)
-    owner_firebase_uid: str
     # email: EmailStr | None = None
     # name: Annotated[str, Field(max_length=100, min_length=2)] | None = None
     # profile_image: str | None = None
@@ -49,6 +47,7 @@ class BookListingCreate(BaseModel):
 class BookListingResponse(BookListingCreate):
     """Book listing with images for API responses"""
 
+    owner_firebase_uid: str
     images: List[ImageMetadataItem] | None = Field(default_factory=list)
 
     @field_validator("images", mode="before")

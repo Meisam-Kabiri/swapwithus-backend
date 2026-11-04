@@ -10,7 +10,6 @@ class UserCreate(BaseModel):
         alias_generator=snake_to_camel,
         populate_by_name=True,
     )
-    owner_firebase_uid: str
     name: Annotated[str, Field(max_length=100, min_length=2)]
     profile_image: Annotated[str, Field(max_length=500)] | None = None
 
@@ -27,13 +26,3 @@ class UserUpdate(BaseModel):
     instagram_id: Annotated[str, Field(max_length=100, min_length=2)] | None = None
     facebook_id: Annotated[str, Field(max_length=100, min_length=2)] | None = None
     profile_image: Annotated[str, Field(max_length=500)] | None = None
-
-
-class FirebaseUserUpsert(BaseModel):
-    model_config = ConfigDict(
-        alias_generator=snake_to_camel,
-        populate_by_name=True,
-    )
-    owner_firebase_uid: str
-    name: Annotated[str, Field(max_length=100, min_length=2)] | None = None
-    profile_image: str | None = None
