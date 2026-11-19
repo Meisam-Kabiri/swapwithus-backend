@@ -30,6 +30,7 @@ from app.models.message import (
     SendMessageRequest,
 )
 from app.services.messaging_media_service import (
+    delete_conversation_media,
     media_path_from_stored,
     sign_message_media,
     upload_message_media,
@@ -42,6 +43,27 @@ router = APIRouter(prefix="/messaging", tags=["messaging"])
 
 # Initialize Firestore client
 db = firestore.client(database_id="firestore-messages-databases")
+
+# The Firestore client is blocking (no await). Blocking calls inside "async def" freeze the
+# whole server, so:
+# - endpoints that only talk to Firestore are plain "def": FastAPI runs them in a thread pool
+# - endpoints that also await something wrap each Firestore call in asyncio.to_thread
+
+# Firestore allows at most 500 writes per batch
+FIRESTORE_BATCH_LIMIT = 450
+
+
+def _commit_in_batches(operations) -> None:
+    """Run (method, ref, data) write operations in Firestore batches of at most 450."""
+    batch, pending = db.batch(), 0
+    for method, ref, *data in operations:
+        getattr(batch, method)(ref, *data)
+        pending += 1
+        if pending == FIRESTORE_BATCH_LIMIT:
+            batch.commit()
+            batch, pending = db.batch(), 0
+    if pending:
+        batch.commit()
 
 
 # ============================================
@@ -84,7 +106,7 @@ def get_unread_count_for_user(conversation_data: dict, user_uid: str) -> int:
 
 @router.post("/conversations")
 @limiter.limit("10/minute")
-async def create_conversation(
+def create_conversation(
     request: Request,
     data: CreateConversationRequest,
     requester_uid: str = Depends(extract_firebase_user_uid),
@@ -217,7 +239,7 @@ async def create_conversation(
 
 @router.get("/conversations")
 @limiter.limit("30/minute")
-async def get_conversations(
+def get_conversations(
     request: Request,
     user_uid: str = Depends(extract_firebase_user_uid),
 ):
@@ -283,7 +305,7 @@ async def get_messages(
     try:
         # Verify user is participant
         conv_ref = db.collection("conversations").document(conversation_id)
-        conv_doc = conv_ref.get()
+        conv_doc = await asyncio.to_thread(conv_ref.get)
 
         if not conv_doc.exists:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -294,11 +316,10 @@ async def get_messages(
 
         # Get messages
         messages_ref = conv_ref.collection("messages")
-        messages = (
-            messages_ref.order_by("created_at", direction=firestore.Query.ASCENDING)
-            .limit(limit)
-            .stream()
-        )
+        messages_query = messages_ref.order_by(
+            "created_at", direction=firestore.Query.ASCENDING
+        ).limit(limit)
+        messages = await asyncio.to_thread(lambda: list(messages_query.stream()))
 
         message_list = []
         for msg in messages:
@@ -369,7 +390,7 @@ async def send_message(
     try:
         # Get conversation and verify participation
         conv_ref = db.collection("conversations").document(conversation_id)
-        conv_doc = conv_ref.get()
+        conv_doc = await asyncio.to_thread(conv_ref.get)
 
         if not conv_doc.exists:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -405,7 +426,7 @@ async def send_message(
             message_data["media_path"] = media_path
             message_data["media_type"] = media_type
 
-        conv_ref.collection("messages").add(message_data)
+        await asyncio.to_thread(conv_ref.collection("messages").add, message_data)
 
         # Update conversation metadata
         is_requester = sender_uid == conv_data.get("requester_uid")
@@ -433,7 +454,7 @@ async def send_message(
         else:
             update_data["unread_count_requester"] = firestore.Increment(1)
 
-        conv_ref.update(update_data)
+        await asyncio.to_thread(conv_ref.update, update_data)
 
         logger.info(f"Message sent in conversation {conversation_id}")
         return {"message": "Message sent successfully"}
@@ -485,7 +506,7 @@ async def get_media_links(
 
 @router.post("/conversations/{conversation_id}/read")
 @limiter.limit("50/minute")
-async def mark_messages_read(
+def mark_messages_read(
     request: Request,
     conversation_id: str,
     user_uid: str = Depends(extract_firebase_user_uid),
@@ -515,13 +536,12 @@ async def mark_messages_read(
             messages_ref.where("receiver_uid", "==", user_uid).where("is_read", "==", False).stream()
         )
 
-        batch = db.batch()
-        count = 0
-        for msg in unread_messages:
-            batch.update(msg.reference, {"is_read": True, "read_at": firestore.SERVER_TIMESTAMP})
-            count += 1
-
-        batch.commit()
+        updates = [
+            ("update", msg.reference, {"is_read": True, "read_at": firestore.SERVER_TIMESTAMP})
+            for msg in unread_messages
+        ]
+        _commit_in_batches(updates)
+        count = len(updates)
 
         # Reset unread count
         is_requester = user_uid == conv_data.get("requester_uid")
@@ -542,7 +562,7 @@ async def mark_messages_read(
 
 @router.patch("/conversations/{conversation_id}/status")
 @limiter.limit("10/minute")
-async def update_conversation_status(
+def update_conversation_status(
     request: Request,
     conversation_id: str,
     data: ConversationStatusUpdate,
@@ -586,7 +606,7 @@ async def update_conversation_status(
 
 @router.delete("/conversations/{conversation_id}")
 @limiter.limit("10/minute")
-async def delete_conversation(
+def delete_conversation(
     request: Request,
     conversation_id: str,
     user_uid: str = Depends(extract_firebase_user_uid),
@@ -597,7 +617,7 @@ async def delete_conversation(
     Security:
     - Only participants can delete
     - User UID verified from Firebase token
-    - Deletes all messages in the conversation
+    - Deletes all messages in the conversation, and its media files from storage
     """
     try:
         # Get conversation and verify participation
@@ -615,15 +635,20 @@ async def delete_conversation(
         messages_ref = conv_ref.collection("messages")
         messages = messages_ref.stream()
 
-        batch = db.batch()
-        message_count = 0
-        for msg in messages:
-            batch.delete(msg.reference)
-            message_count += 1
+        deletes = [("delete", msg.reference) for msg in messages]
+        message_count = len(deletes)
 
-        # Delete the conversation itself
-        batch.delete(conv_ref)
-        batch.commit()
+        # Delete the conversation itself (last, so a failure leaves it findable for a retry)
+        deletes.append(("delete", conv_ref))
+        _commit_in_batches(deletes)
+
+        # Delete its photos, videos and voice messages from storage
+        try:
+            deleted_files = delete_conversation_media(conversation_id)
+            logger.info(f"Deleted {deleted_files} media files of conversation {conversation_id}")
+        except Exception as e:
+            # The conversation is already gone; leftover files are logged, not shown to the user
+            logger.error(f"Error deleting media of conversation {conversation_id}: {type(e).__name__}")
 
         logger.info(
             f"Deleted conversation {conversation_id} with {message_count} messages by user {user_uid}"

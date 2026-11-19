@@ -67,6 +67,7 @@ jobs:
           test/test_listing_owner_from_token.py
           test/test_messaging_logs_stay_private.py
           test/test_chat_media_links.py
+          test/test_messaging_fixes.py
           test/test_user_email_from_token.py
           test/test_identity_from_token.py
           test/test_api_users.py

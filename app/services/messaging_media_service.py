@@ -58,6 +58,15 @@ def _blocking_sign_media(paths: list[str]) -> dict[str, str]:
     }
 
 
+def delete_conversation_media(conversation_id: str) -> int:
+    """Delete every file of a conversation from storage. Blocking. Returns how many were deleted."""
+    bucket = storage.bucket(_media_bucket_name())
+    blobs = list(bucket.list_blobs(prefix=f"conversations/{conversation_id}/"))
+    for blob in blobs:
+        blob.delete()
+    return len(blobs)
+
+
 async def sign_message_media(paths: list[str]) -> dict[str, str]:
     """Make a fresh short-lived link for each chat file path (signed locally, no network call)."""
     import asyncio
