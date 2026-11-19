@@ -6,6 +6,7 @@ Allows users to report inappropriate content, scams, spam, etc.
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.database.connection import get_pool_from_request
+from app.database.listing_lookup import find_listing_category, is_uuid
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
 from app.models.report import ReportCreate, ReportResponse
@@ -61,16 +62,15 @@ async def create_report(
                 raise HTTPException(status_code=404, detail="Reported user not found")
 
         if report.reported_listing_id:
-            listing_exists = await conn.fetchval(
-                "SELECT 1 FROM listings WHERE id = $1",
-                report.reported_listing_id
-            )
-            if not listing_exists:
+            # listings live in one table per category (there is no "listings" table)
+            if not await find_listing_category(conn, report.reported_listing_id):
                 raise HTTPException(status_code=404, detail="Reported listing not found")
 
         if report.reported_swap_id:
+            if not is_uuid(report.reported_swap_id):
+                raise HTTPException(status_code=404, detail="Reported swap not found")
             swap_exists = await conn.fetchval(
-                "SELECT 1 FROM swaps WHERE id = $1",
+                "SELECT 1 FROM swap_chains WHERE chain_id = $1",
                 report.reported_swap_id
             )
             if not swap_exists:

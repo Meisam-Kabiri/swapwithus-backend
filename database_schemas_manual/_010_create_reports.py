@@ -27,7 +27,7 @@ def create_reports_table_sql():
         -- Foreign keys
         CONSTRAINT fk_reporter FOREIGN KEY (reporter_uid) REFERENCES users(owner_firebase_uid) ON DELETE CASCADE,
         CONSTRAINT fk_reported_user FOREIGN KEY (reported_uid) REFERENCES users(owner_firebase_uid) ON DELETE CASCADE,
-        CONSTRAINT fk_reported_swap FOREIGN KEY (reported_swap_id) REFERENCES swaps(swap_id) ON DELETE CASCADE,
+        CONSTRAINT fk_reported_swap FOREIGN KEY (reported_swap_id) REFERENCES swap_chains(chain_id) ON DELETE CASCADE,
         CONSTRAINT fk_resolved_by FOREIGN KEY (resolved_by) REFERENCES users(owner_firebase_uid) ON DELETE SET NULL,
 
         -- At least one reported item must be specified

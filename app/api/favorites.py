@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.constants import LISTING_CATEGORIES
 from app.database.connection import get_pool_from_request
+from app.database.listing_lookup import find_listing_category
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
 from app.services.listing_privacy import strip_private_listing_fields
@@ -15,12 +16,6 @@ logger.setLevel(logging.INFO)
 
 router = APIRouter(prefix="/favorites", tags=["favorites"])
 
-# Listings live in four tables. Listing IDs are unique across them, so one query finds which
-# table (category) a listing is in. listing_id is each table's primary key, so this is 4 index
-# lookups, well under a millisecond.
-FIND_LISTING_CATEGORY_SQL = " UNION ALL ".join(
-    f"SELECT '{category}' FROM {category} WHERE listing_id = $1" for category in LISTING_CATEGORIES
-)
 
 
 @router.delete("/{listing_id}")
@@ -74,7 +69,7 @@ async def add_favorite(
   """
     async with get_pool_from_request(request).acquire() as conn:
         # Which table is the listing in? This also proves it exists.
-        category = await conn.fetchval(FIND_LISTING_CATEGORY_SQL, listing_id)
+        category = await find_listing_category(conn, listing_id)
         if not category:
             raise HTTPException(status_code=404, detail="Listing not found")
         try:

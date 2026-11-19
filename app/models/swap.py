@@ -103,15 +103,33 @@ class ChainProposeRequest(BaseModel):
 
 
 class ReviewCreate(BaseModel):
+    """
+    A review after a completed swap (kind "review": stars, optional comment), or a thank-you
+    note to someone who gave you something for free (kind "thanks": text only, no stars).
+    swap_id is the swap chain's ID.
+    """
     model_config = ConfigDict(alias_generator=snake_to_camel, populate_by_name=True)
 
     swap_id: str
     reviewee_uid: Annotated[str, Field(min_length=1, max_length=128)]
-    rating: Annotated[int, Field(ge=1, le=5)]
+    kind: Literal["review", "thanks"] = "review"
+    rating: Annotated[int, Field(ge=1, le=5)] | None = None
     communication_rating: Annotated[int, Field(ge=1, le=5)] | None = None
     item_condition_rating: Annotated[int, Field(ge=1, le=5)] | None = None
     timeliness_rating: Annotated[int, Field(ge=1, le=5)] | None = None
     comment: Annotated[str, Field(max_length=500)] | None = None
+
+    @model_validator(mode="after")
+    def stars_match_kind(self):
+        stars = (self.rating, self.communication_rating, self.item_condition_rating, self.timeliness_rating)
+        if self.kind == "review" and self.rating is None:
+            raise ValueError("A review needs a rating (1-5 stars)")
+        if self.kind == "thanks":
+            if any(v is not None for v in stars):
+                raise ValueError("A thank-you note has no stars")
+            if not (self.comment and self.comment.strip()):
+                raise ValueError("A thank-you note needs a few words")
+        return self
 
 
 class ReviewUpdate(BaseModel):

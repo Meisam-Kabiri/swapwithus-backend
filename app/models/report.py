@@ -5,7 +5,7 @@ Report models for content moderation
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.utils import snake_to_camel
 
@@ -62,6 +62,12 @@ class ReportResponse(BaseModel):
     reported_uid: str | None
     reported_listing_id: str | None  # Changed to str for UUID
     reported_swap_id: str | None     # Changed to str for UUID
+
+    @field_validator("reported_listing_id", "reported_swap_id", mode="before")
+    @classmethod
+    def uuid_to_str(cls, v):
+        # the database returns UUID objects; the API sends them as text
+        return str(v) if v is not None else None
     reported_message_id: str | None
     report_type: str
     description: str

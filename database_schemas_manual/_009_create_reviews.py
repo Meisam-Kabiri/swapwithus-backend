@@ -17,10 +17,14 @@ def create_reviews_table_sql():
       reviewee_uid VARCHAR(128) NOT NULL REFERENCES users(owner_firebase_uid) ON DELETE CASCADE,
 
       -- Associated swap (ensures review is from completed swap)
-      swap_id UUID NOT NULL REFERENCES swaps(swap_id) ON DELETE CASCADE,
+      -- the swap chain this review is about (migration c9d0e1f2a3b4)
+      swap_id UUID NOT NULL REFERENCES swap_chains(chain_id) ON DELETE CASCADE,
+
+      -- 'review' (stars, after a swap) or 'thanks' (a thank-you note for a gift: text only)
+      kind VARCHAR(10) NOT NULL DEFAULT 'review' CHECK (kind IN ('review', 'thanks')),
 
       -- Overall rating (1-5 stars)
-      rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+      rating INTEGER CHECK (rating >= 1 AND rating <= 5),
 
       -- Review comment (optional)
       comment TEXT,
@@ -34,7 +38,14 @@ def create_reviews_table_sql():
       CONSTRAINT no_self_review CHECK (reviewer_uid != reviewee_uid),
 
       -- Prevent duplicate reviews (one review per swap per user)
-      UNIQUE(reviewer_uid, swap_id)
+      CONSTRAINT reviews_reviewer_reviewee_swap_key UNIQUE (reviewer_uid, reviewee_uid, swap_id),
+
+      -- a review has stars; a thank-you note has text and no stars
+      CONSTRAINT reviews_rating_matches_kind CHECK (
+          (kind = 'review' AND rating IS NOT NULL)
+          OR (kind = 'thanks' AND rating IS NULL AND communication_rating IS NULL
+              AND item_condition_rating IS NULL AND timeliness_rating IS NULL AND comment IS NOT NULL)
+      )
     );
 
     -- Indexes for efficient querying

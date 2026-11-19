@@ -127,20 +127,30 @@ async def get_user_data(
         stats_row = await conn.fetchrow(
             """
             SELECT
-                COUNT(*)::INTEGER as total_reviews,
-                COALESCE(AVG(rating), 0)::DECIMAL(3,2) as average_rating
+                COUNT(*) FILTER (WHERE kind = 'review')::INTEGER as total_reviews,
+                COALESCE(AVG(rating) FILTER (WHERE kind = 'review'), 0)::DECIMAL(3,2) as average_rating,
+                COUNT(*) FILTER (WHERE kind = 'thanks')::INTEGER as total_thanks
             FROM reviews
             WHERE reviewee_uid = $1
             """,
             uid
         )
 
-        # Get total swaps completed
+        # Completed swaps the user took part in, and items they gave away for free
+        # (a gift is a completed chain with one leg, where this user is the giver)
         swaps_row = await conn.fetchrow(
             """
-            SELECT COUNT(*)::INTEGER as total_swaps
-            FROM swaps
-            WHERE status = 'completed' AND (user_a_uid = $1 OR user_b_uid = $1)
+            WITH mine AS (
+                SELECT c.chain_id,
+                       (SELECT COUNT(*) FROM swap_legs x WHERE x.chain_id = c.chain_id) AS legs,
+                       bool_or(l.from_user = $1) AS gave
+                FROM swap_chains c JOIN swap_legs l ON l.chain_id = c.chain_id
+                WHERE c.status = 'completed' AND (l.from_user = $1 OR l.to_user = $1)
+                GROUP BY c.chain_id
+            )
+            SELECT COUNT(*) FILTER (WHERE legs > 1)::INTEGER AS total_swaps,
+                   COUNT(*) FILTER (WHERE legs = 1 AND gave)::INTEGER AS items_given
+            FROM mine
             """,
             uid
         )
@@ -149,6 +159,8 @@ async def get_user_data(
         total_reviews = stats_row["total_reviews"] if stats_row else 0
         average_rating = float(stats_row["average_rating"]) if stats_row and stats_row["average_rating"] else 0.0
         total_swaps = swaps_row["total_swaps"] if swaps_row else 0
+        items_given = swaps_row["items_given"] if swaps_row else 0
+        total_thanks = stats_row["total_thanks"] if stats_row else 0
         trust_score = int((average_rating * 10) + total_reviews) if average_rating > 0 else 0
 
         show_full_identity = await can_view_full_identity(conn, viewer_uid, uid)
@@ -160,6 +172,8 @@ async def get_user_data(
             "totalReviews": total_reviews,
             "averageRating": average_rating,
             "totalSwapsCompleted": total_swaps,
+            "itemsGiven": items_given,  # given away for free
+            "totalThanks": total_thanks,  # thank-you notes received
             "trustScore": trust_score
         }
 

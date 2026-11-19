@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -14,6 +15,66 @@ logger.setLevel(logging.INFO)
 
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
+
+
+async def _swap_for_review(conn, chain_id: str, uid: str) -> dict:
+    """
+    What this user may write about a swap chain:
+      status        the chain's status (only 'completed' can be reviewed)
+      is_gift       a 1-leg chain: something given for free
+      counterparts  the people this user gave to or received from
+      kind          'thanks' for a gift (only its receiver writes one, to the giver),
+                    'review' for a swap
+    Raises 404 if the chain doesn't exist, 403 if the user isn't in it.
+    """
+    try:
+        uuid.UUID(str(chain_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Swap not found")
+    status = await conn.fetchval("SELECT status FROM swap_chains WHERE chain_id = $1", chain_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Swap not found")
+    legs = await conn.fetch("SELECT from_user, to_user FROM swap_legs WHERE chain_id = $1", chain_id)
+    if not any(uid in (leg["from_user"], leg["to_user"]) for leg in legs):
+        raise HTTPException(status_code=403, detail="You are not a participant in this swap")
+
+    is_gift = len(legs) == 1
+    if is_gift:
+        # only the receiver thanks the giver
+        counterparts = {leg["from_user"] for leg in legs if leg["to_user"] == uid}
+    else:
+        counterparts = {leg["to_user"] for leg in legs if leg["from_user"] == uid} | {
+            leg["from_user"] for leg in legs if leg["to_user"] == uid
+        }
+    return {
+        "status": status,
+        "is_gift": is_gift,
+        "counterparts": counterparts,
+        "kind": "thanks" if is_gift else "review",
+    }
+
+
+async def _refresh_review_stats(conn, uid: str) -> None:
+    """Recalculate a user's review stats. Only star reviews count; thank-you notes have no stars."""
+    await conn.execute(
+        """
+        UPDATE users
+        SET total_reviews = (
+                SELECT COUNT(*)::INTEGER FROM reviews WHERE reviewee_uid = $1 AND kind = 'review'
+            ),
+            average_rating = COALESCE(
+                (SELECT AVG(rating)::DECIMAL(3,2) FROM reviews WHERE reviewee_uid = $1 AND kind = 'review'),
+                0.00
+            ),
+            trust_score = COALESCE(
+                (SELECT (AVG(rating) * 10 + COUNT(*))::INTEGER FROM reviews
+                 WHERE reviewee_uid = $1 AND kind = 'review'),
+                0
+            )
+        WHERE owner_firebase_uid = $1
+        """,
+        uid,
+    )
 
 
 @router.post("")
@@ -34,48 +95,44 @@ async def create_review(
     try:
         async with get_pool_from_request(request).acquire() as conn:
             async with conn.transaction():
-                # Verify swap exists and is completed
-                swap_row = await conn.fetchrow(
-                    "SELECT user_a_uid, user_b_uid, status FROM swaps WHERE swap_id = $1", review.swap_id
-                )
-
-                if not swap_row:
-                    raise HTTPException(status_code=404, detail="Swap not found")
-
-                # Verify reviewer is participant
-                if swap_row["user_a_uid"] != reviewer_uid and swap_row["user_b_uid"] != reviewer_uid:
-                    raise HTTPException(status_code=403, detail="You are not a participant in this swap")
-
-                # Verify swap is completed
-                if swap_row["status"] != "completed":
+                # The swap (chain) must exist, include the reviewer and be completed
+                swap = await _swap_for_review(conn, review.swap_id, reviewer_uid)
+                if swap["status"] != "completed":
                     raise HTTPException(status_code=400, detail="Can only review completed swaps")
+                if review.kind != swap["kind"]:
+                    detail = (
+                        "This was a gift: leave a thank-you note instead of stars"
+                        if swap["is_gift"] else "Thank-you notes are for gifts; rate this swap instead"
+                    )
+                    raise HTTPException(status_code=400, detail=detail)
+                if review.reviewee_uid not in swap["counterparts"]:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="You can only write about someone you swapped with in this swap",
+                    )
 
-                # Verify reviewee is the other participant
-                other_user = swap_row["user_b_uid"] if swap_row["user_a_uid"] == reviewer_uid else swap_row["user_a_uid"]
-                if review.reviewee_uid != other_user:
-                    raise HTTPException(status_code=400, detail="Can only review the other participant in the swap")
-
-                # Check if already reviewed
+                # Check if already written
                 existing_review = await conn.fetchval(
-                    "SELECT 1 FROM reviews WHERE reviewer_uid = $1 AND swap_id = $2", reviewer_uid, review.swap_id
+                    "SELECT 1 FROM reviews WHERE reviewer_uid = $1 AND reviewee_uid = $2 AND swap_id = $3",
+                    reviewer_uid, review.reviewee_uid, review.swap_id,
                 )
-
                 if existing_review:
-                    raise HTTPException(status_code=400, detail="You have already reviewed this swap")
+                    raise HTTPException(status_code=400, detail="You have already written about this person for this swap")
 
                 # Insert review
                 review_dict = review.model_dump()
                 review_row = await conn.fetchrow(
                     """
-                    INSERT INTO reviews (reviewer_uid, reviewee_uid, swap_id, rating,
+                    INSERT INTO reviews (reviewer_uid, reviewee_uid, swap_id, kind, rating,
                                         communication_rating, item_condition_rating, timeliness_rating, comment)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                    RETURNING review_id, created_at, updated_at, reviewer_uid, reviewee_uid, swap_id,
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    RETURNING review_id, created_at, updated_at, reviewer_uid, reviewee_uid, swap_id, kind,
                               rating, communication_rating, item_condition_rating, timeliness_rating, comment
                     """,
                     reviewer_uid,
                     review_dict["reviewee_uid"],
                     review_dict["swap_id"],
+                    review_dict["kind"],
                     review_dict["rating"],
                     review_dict.get("communication_rating"),
                     review_dict.get("item_condition_rating"),
@@ -83,25 +140,8 @@ async def create_review(
                     review_dict.get("comment"),
                 )
 
-                # Update reviewee's stats
-                await conn.execute(
-                    """
-                    UPDATE users
-                    SET total_reviews = total_reviews + 1,
-                        average_rating = (
-                            SELECT AVG(rating)::DECIMAL(3,2)
-                            FROM reviews
-                            WHERE reviewee_uid = $1
-                        ),
-                        trust_score = (
-                            SELECT (AVG(rating) * 10 + COUNT(*))::INTEGER
-                            FROM reviews
-                            WHERE reviewee_uid = $1
-                        )
-                    WHERE owner_firebase_uid = $1
-                    """,
-                    review.reviewee_uid,
-                )
+                # Update reviewee's stats (star reviews only)
+                await _refresh_review_stats(conn, review.reviewee_uid)
 
                 result = dict(review_row)
                 # Convert UUID to string
@@ -138,7 +178,7 @@ async def get_user_reviews(
             reviews_rows = await conn.fetch(
                 """
                 SELECT r.review_id, r.created_at, r.updated_at, r.reviewer_uid, r.reviewee_uid,
-                       r.swap_id, r.rating, r.communication_rating, r.item_condition_rating,
+                       r.swap_id, r.kind, r.rating, r.communication_rating, r.item_condition_rating,
                        r.timeliness_rating, r.comment,
                        u.name as reviewer_name
                 FROM reviews r
@@ -154,6 +194,7 @@ async def get_user_reviews(
                 review_dict = {
                     "reviewId": str(row["review_id"]),
                     "swapId": str(row["swap_id"]),
+                    "kind": row["kind"],  # "review" or "thanks"
                     "reviewerUid": row["reviewer_uid"],
                     "revieweeUid": row["reviewee_uid"],
                     "rating": row["rating"],
@@ -208,7 +249,7 @@ async def get_my_reviews(
             reviews_rows = await conn.fetch(
                 """
                 SELECT r.review_id, r.created_at, r.updated_at, r.reviewer_uid, r.reviewee_uid,
-                       r.swap_id, r.rating, r.communication_rating, r.item_condition_rating,
+                       r.swap_id, r.kind, r.rating, r.communication_rating, r.item_condition_rating,
                        r.timeliness_rating, r.comment,
                        u.name as reviewee_name
                 FROM reviews r
@@ -224,6 +265,7 @@ async def get_my_reviews(
                 review_dict = {
                     "reviewId": str(row["review_id"]),
                     "swapId": str(row["swap_id"]),
+                    "kind": row["kind"],  # "review" or "thanks"
                     "reviewerUid": row["reviewer_uid"],
                     "revieweeUid": row["reviewee_uid"],
                     "rating": row["rating"],
@@ -257,43 +299,31 @@ async def can_review_swap(
     """
     try:
         async with get_pool_from_request(request).acquire() as conn:
-            # Get swap details
-            swap_row = await conn.fetchrow("SELECT user_a_uid, user_b_uid, status FROM swaps WHERE swap_id = $1", swap_id)
+            try:
+                swap = await _swap_for_review(conn, swap_id, uid)
+            except HTTPException as e:
+                return JSONResponse(status_code=200, content={"can_review": False, "reason": e.detail})
 
-            logger.info(f"🔍 Can review check - User: {uid}, Swap: {swap_id}")
-            logger.info(f"🔍 Swap data: {dict(swap_row) if swap_row else 'Not found'}")
-
-            if not swap_row:
-                logger.warning(f"❌ Swap not found: {swap_id}")
-                return JSONResponse(status_code=200, content={"can_review": False, "reason": "Swap not found"})
-
-            # Check if user is participant
-            if swap_row["user_a_uid"] != uid and swap_row["user_b_uid"] != uid:
-                logger.warning(f"❌ User {uid} not participant in swap {swap_id}")
-                return JSONResponse(
-                    status_code=200, content={"can_review": False, "reason": "You are not a participant in this swap"}
-                )
-
-            # Check if swap is completed
-            if swap_row["status"] != "completed":
-                logger.warning(f"❌ Swap {swap_id} status is '{swap_row['status']}', not completed")
+            if swap["status"] != "completed":
                 return JSONResponse(
                     status_code=200, content={"can_review": False, "reason": "Swap must be completed before reviewing"}
                 )
 
-            # Check if already reviewed
-            existing_review = await conn.fetchval(
-                "SELECT 1 FROM reviews WHERE reviewer_uid = $1 AND swap_id = $2", uid, swap_id
-            )
-
-            if existing_review:
-                logger.info(f"⚠️ User {uid} already reviewed swap {swap_id}")
-                return JSONResponse(
-                    status_code=200, content={"can_review": False, "reason": "You have already reviewed this swap"}
+            written = {
+                row["reviewee_uid"]
+                for row in await conn.fetch(
+                    "SELECT reviewee_uid FROM reviews WHERE reviewer_uid = $1 AND swap_id = $2", uid, swap_id
                 )
+            }
+            remaining = sorted(swap["counterparts"] - written)
+            if not remaining:
+                reason = "You have already written about this swap" if written else "Nothing to review in this swap"
+                return JSONResponse(status_code=200, content={"can_review": False, "reason": reason})
 
-            logger.info(f"✅ User {uid} CAN review swap {swap_id}")
-            return JSONResponse(status_code=200, content={"can_review": True})
+            # kind tells the frontend which form to show: stars ("review") or a note ("thanks")
+            return JSONResponse(
+                status_code=200, content={"can_review": True, "kind": swap["kind"], "reviewees": remaining}
+            )
 
     except Exception as e:
         logger.error(f"Error checking review eligibility for swap {swap_id}: {type(e).__name__}: {str(e)}", exc_info=True)
@@ -317,7 +347,7 @@ async def update_review(
             async with conn.transaction():
                 # Verify review exists and user is reviewer
                 review_row = await conn.fetchrow(
-                    "SELECT reviewer_uid, reviewee_uid, rating FROM reviews WHERE review_id = $1", review_id
+                    "SELECT reviewer_uid, reviewee_uid, rating, kind FROM reviews WHERE review_id = $1", review_id
                 )
 
                 if not review_row:
@@ -330,6 +360,8 @@ async def update_review(
                 update_dict = review_update.model_dump(exclude_none=True)
                 if not update_dict:
                     raise HTTPException(status_code=400, detail="No fields to update")
+                if review_row["kind"] == "thanks" and set(update_dict) - {"comment"}:
+                    raise HTTPException(status_code=400, detail="A thank-you note has no stars")
 
                 set_clauses = []
                 values = []
@@ -352,24 +384,7 @@ async def update_review(
 
                 # Recalculate reviewee's stats if rating changed
                 if "rating" in update_dict:
-                    reviewee_uid = review_row["reviewee_uid"]
-                    await conn.execute(
-                        """
-                        UPDATE users
-                        SET average_rating = (
-                                SELECT AVG(rating)::DECIMAL(3,2)
-                                FROM reviews
-                                WHERE reviewee_uid = $1
-                            ),
-                            trust_score = (
-                                SELECT (AVG(rating) * 10 + COUNT(*))::INTEGER
-                                FROM reviews
-                                WHERE reviewee_uid = $1
-                            )
-                        WHERE owner_firebase_uid = $1
-                        """,
-                        reviewee_uid,
-                    )
+                    await _refresh_review_stats(conn, review_row["reviewee_uid"])
 
                 logger.info(f"User {uid} updated review {review_id}")
                 return JSONResponse(status_code=200, content={"message": "Review updated successfully"})
@@ -415,26 +430,7 @@ async def delete_review(
                     raise HTTPException(status_code=404, detail="Review not found")
 
                 # Update reviewee's stats
-                await conn.execute(
-                    """
-                    UPDATE users
-                    SET total_reviews = (
-                            SELECT COUNT(*)::INTEGER
-                            FROM reviews
-                            WHERE reviewee_uid = $1
-                        ),
-                        average_rating = COALESCE(
-                            (SELECT AVG(rating)::DECIMAL(3,2) FROM reviews WHERE reviewee_uid = $1),
-                            0.00
-                        ),
-                        trust_score = COALESCE(
-                            (SELECT (AVG(rating) * 10 + COUNT(*))::INTEGER FROM reviews WHERE reviewee_uid = $1),
-                            0
-                        )
-                    WHERE owner_firebase_uid = $1
-                    """,
-                    reviewee_uid,
-                )
+                await _refresh_review_stats(conn, reviewee_uid)
 
                 logger.info(f"User {uid} deleted review {review_id}")
                 return JSONResponse(status_code=200, content={"message": "Review deleted successfully"})
