@@ -28,6 +28,43 @@ MAX_AUDIO_SIZE = 10 * 1024 * 1024  # 10MB
 
 _MESSAGING_EXECUTOR = ThreadPoolExecutor(max_workers=5)
 
+# Chat media links are short-lived: the backend makes a fresh one each time a chat is opened,
+# so a leaked link stops working after this time.
+MEDIA_LINK_LIFETIME = timedelta(hours=1)
+
+
+def _media_bucket_name() -> str:
+    return os.getenv("FIREBASE_STORAGE_BUCKET", "swapwithus-project.firebasestorage.app")
+
+
+def media_path_from_stored(path: str, conversation_id: str) -> str | None:
+    """
+    Return the path if it is a file of this conversation, otherwise None.
+    Messages store the file path ("conversations/<id>/<file>"). It must be inside this
+    conversation's folder, so nobody can request another chat's files.
+    """
+    if not path or ".." in path or not path.startswith(f"conversations/{conversation_id}/"):
+        return None
+    return path
+
+
+def _blocking_sign_media(paths: list[str]) -> dict[str, str]:
+    bucket = storage.bucket(_media_bucket_name())
+    return {
+        path: bucket.blob(path).generate_signed_url(
+            version="v4", expiration=MEDIA_LINK_LIFETIME, method="GET"
+        )
+        for path in paths
+    }
+
+
+async def sign_message_media(paths: list[str]) -> dict[str, str]:
+    """Make a fresh short-lived link for each chat file path (signed locally, no network call)."""
+    import asyncio
+
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(_MESSAGING_EXECUTOR, _blocking_sign_media, paths)
+
 
 def validate_media_file(file: UploadFile) -> Literal["image", "video", "audio"]:
     """Validate media file type and size"""
@@ -72,8 +109,7 @@ def _blocking_upload_media(
     Blocking upload operation (runs in thread pool)
     """
     try:
-        bucket_name = os.getenv("FIREBASE_STORAGE_BUCKET", "swapwithus-project.firebasestorage.app")
-        bucket = storage.bucket(bucket_name)
+        bucket = storage.bucket(_media_bucket_name())
 
         timestamp = datetime.now().strftime("%Y%m%d")
         unique_id = str(uuid.uuid4())[:12]
@@ -98,14 +134,10 @@ def _blocking_upload_media(
         blob = bucket.blob(blob_name)
         blob.upload_from_string(file_content, content_type=content_type, timeout=60)
 
-        signed_url = blob.generate_signed_url(
-            version="v4",
-            expiration=timedelta(days=7),
-            method="GET"
-        )
-
-        logger.info(f"Successfully uploaded {media_type} to {blob_name}")
-        return signed_url
+        # Return the path, not a link: a link would expire, the path never does.
+        # Readers get a fresh link from sign_message_media when they open the chat.
+        logger.info(f"Successfully uploaded {media_type}")
+        return blob_name
 
     except Exception as e:
         logger.error(f"Upload error: {e}", exc_info=True)
@@ -117,7 +149,8 @@ async def upload_message_media(
     conversation_id: str
 ) -> tuple[str, Literal["image", "video", "audio"]]:
     """
-    Upload media file for messaging (async wrapper)
+    Upload media file for messaging (async wrapper).
+    Returns (storage path, media type).
     """
     media_type = validate_media_file(file)
 
@@ -128,7 +161,7 @@ async def upload_message_media(
     loop = asyncio.get_event_loop()
 
     try:
-        media_url = await loop.run_in_executor(
+        media_path = await loop.run_in_executor(
             _MESSAGING_EXECUTOR,
             _blocking_upload_media,
             file_content,
@@ -138,7 +171,7 @@ async def upload_message_media(
             file.content_type or "application/octet-stream"
         )
 
-        return media_url, media_type
+        return media_path, media_type
 
     except Exception as e:
         logger.error(f"Media upload failed: {e}", exc_info=True)

@@ -87,3 +87,9 @@ class ConversationStatusUpdate(BaseModel):
     model_config = ConfigDict(alias_generator=snake_to_camel, populate_by_name=True)
 
     status: Annotated[str, Field(pattern="^(accepted|declined)$")]
+
+
+class MediaLinksRequest(BaseModel):
+    """Chat file paths (what the messages store) to get fresh links for."""
+
+    refs: Annotated[list[Annotated[str, Field(min_length=1, max_length=1024)]], Field(max_length=100)]

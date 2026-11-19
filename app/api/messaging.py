@@ -15,6 +15,7 @@ Security:
 - Authorization checks (only participants can message)
 """
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
@@ -25,9 +26,14 @@ from app.middleware.rate_limit import limiter
 from app.models.message import (
     ConversationStatusUpdate,
     CreateConversationRequest,
+    MediaLinksRequest,
     SendMessageRequest,
 )
-from app.services.messaging_media_service import upload_message_media
+from app.services.messaging_media_service import (
+    media_path_from_stored,
+    sign_message_media,
+    upload_message_media,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -308,11 +314,19 @@ async def get_messages(
             }
 
             # Add media fields if present
-            if msg_data.get("media_url"):
-                message["mediaUrl"] = msg_data.get("media_url")
+            if msg_data.get("media_path"):
+                message["mediaPath"] = msg_data["media_path"]
                 message["mediaType"] = msg_data.get("media_type")
 
             message_list.append(message)
+
+        # Replace stored references with fresh short-lived links
+        refs = {m["mediaPath"]: media_path_from_stored(m["mediaPath"], conversation_id)
+                for m in message_list if m.get("mediaPath")}
+        links = await sign_message_media([p for p in refs.values() if p])
+        for m in message_list:
+            if m.get("mediaPath"):
+                m["mediaUrl"] = links.get(refs[m["mediaPath"]])
 
         logger.info(f"Retrieved {len(message_list)} messages for conversation {conversation_id}")
         return {"messages": message_list, "total": len(message_list)}
@@ -368,10 +382,10 @@ async def send_message(
         receiver_uid = get_other_user_uid(conv_data, sender_uid)
 
         # Upload media if provided
-        media_url = None
+        media_path = None
         media_type = None
         if media:
-            media_url, media_type = await upload_message_media(media, conversation_id)
+            media_path, media_type = await upload_message_media(media, conversation_id)
 
         # Create message
         message_data = {
@@ -385,9 +399,10 @@ async def send_message(
         if text and text.strip():
             message_data["text"] = text.strip()
 
-        # Add media if uploaded
-        if media_url and media_type:
-            message_data["media_url"] = media_url
+        # Add media if uploaded. Store the path, not a link: links expire, readers get fresh
+        # ones from POST /conversations/{id}/media-links
+        if media_path and media_type:
+            message_data["media_path"] = media_path
             message_data["media_type"] = media_type
 
         conv_ref.collection("messages").add(message_data)
@@ -431,6 +446,43 @@ async def send_message(
 
 
 # Action-oriented endpoint: Uses POST with action verb for clarity (not pure REST, not pure RPC)
+@router.post("/conversations/{conversation_id}/media-links")
+@limiter.limit("60/minute")
+async def get_media_links(
+    request: Request,
+    conversation_id: str,
+    data: MediaLinksRequest,
+    user_uid: str = Depends(extract_firebase_user_uid),
+):
+    """
+    Fresh short-lived links (1 hour) for chat files.
+
+    Messages store a file path, which never expires. The browser calls this when it shows a
+    chat, and again before the links run out.
+
+    Security:
+    - User must be a participant
+    - Only files inside this conversation's folder are signed; anything else is left out
+    """
+    try:
+        conv_ref = db.collection("conversations").document(conversation_id)
+        conv_doc = await asyncio.to_thread(conv_ref.get)
+        if not conv_doc.exists:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if not is_participant(conv_doc.to_dict(), user_uid):
+            raise HTTPException(status_code=403, detail="Not a participant in this conversation")
+
+        refs = {ref: media_path_from_stored(ref, conversation_id) for ref in set(data.refs)}
+        links = await sign_message_media([p for p in refs.values() if p])
+        return {"links": {ref: links[path] for ref, path in refs.items() if path}}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating media links: {type(e).__name__}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to load media")
+
+
 @router.post("/conversations/{conversation_id}/read")
 @limiter.limit("50/minute")
 async def mark_messages_read(
