@@ -3,9 +3,10 @@
 One-time local seed script for manual frontend testing.
 
 Creates NUM_USERS real Firebase Auth Emulator accounts (so you can actually log
-in through the frontend) plus matching `users` rows, then NUM_LISTINGS listings
-spread across homes/books/caravans/clothes with category-appropriate fake data
-and real (hotlinked) LoremFlickr photos.
+in through the frontend) plus matching `users` rows, then LISTINGS_PER_CATEGORY listings
+per user in every category (homes, books, clothes, caravans, others) with
+category-appropriate fake data and hotlinked picsum.photos placeholder photos.
+For items, each user's last listing per category is free ("Pass It On").
 
 Requires:
 - Local Docker Postgres running (docker compose up -d) with migrations applied
@@ -27,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from app.database.connection import create_asyncpg_pool  # noqa: E402
 from test.factories import add_listing, add_user, fake  # noqa: E402
+from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES  # noqa: E402
 
 FIREBASE_AUTH_EMULATOR_HOST = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099")
 SIGNUP_URL = (
@@ -37,9 +39,11 @@ SIGNUP_URL = (
 SEED_EMAIL_DOMAIN = "fakeswap.test"
 SEED_PASSWORD = "Password123!"
 NUM_USERS = 100
-NUM_LISTINGS = 300
+# Every user gets this many listings in EVERY category. For items (not homes: homes can't be
+# free), the last one is offered for free ("Pass It On").
+LISTINGS_PER_CATEGORY = 3
 
-CATEGORIES = ["homes", "books", "caravans", "clothes"]
+CATEGORIES = LISTING_CATEGORIES  # homes, books, clothes, caravans, others
 
 # Curated real-world data so listings actually look like what they claim to be.
 BOOKS = [
@@ -78,6 +82,22 @@ CARAVANS = [
     ("Compass", "Camino"),
     ("Auto-Trail", "Tribute"),
     ("Fiat", "Ducato Motorhome"),
+]
+
+# "Other" items: (title, item_type, brand or None)
+OTHER_ITEMS = [
+    ("Bosch cordless drill", "tools_diy", "Bosch"),
+    ("Acoustic guitar", "music_instruments", "Yamaha"),
+    ("Kids' bike, 16 inch", "sports_outdoors", "Decathlon"),
+    ("IKEA floor lamp", "furniture", "IKEA"),
+    ("Board game collection", "toys_games", None),
+    ("Espresso machine", "kitchen_home", "DeLonghi"),
+    ("Baby stroller", "baby_kids", "Bugaboo"),
+    ("Garden tools set", "garden", "Fiskars"),
+    ("Watercolour paint set", "art_crafts", "Winsor & Newton"),
+    ("Bluetooth speaker", "electronics", "JBL"),
+    ("Camping tent for 4", "sports_outdoors", "Coleman"),
+    ("Office chair", "furniture", None),
 ]
 
 CLOTHING_BRANDS = [
@@ -149,11 +169,35 @@ def listing_overrides(category: str) -> dict:
             "country": fake.country()[:100],
             "city": fake.city()[:100],
         }
+    if category == "others":
+        title, item_type, brand = random.choice(OTHER_ITEMS)
+        return {
+            "title": title,
+            "item_type": item_type,
+            "brand": brand,
+            "item_size": random.choice(["fits_in_hand", "fits_in_bag", "fits_in_car", "needs_a_van"]),
+            "country": fake.country()[:100],
+            "city": fake.city()[:100],
+        }
     # homes
     return {
         "country": fake.country()[:20],
         "city": fake.city()[:50],
     }
+
+
+def offer_type_for(category: str, user_index: int, listing_index: int) -> str | None:
+    """
+    Items: the last listing of each category is free (Pass It On); every third user offers
+    their second one as "swap or free", the rest are swaps. Homes have no offer_type.
+    """
+    if category not in OFFER_TYPE_CATEGORIES:
+        return None
+    if listing_index == LISTINGS_PER_CATEGORY - 1:
+        return "free"
+    if listing_index == 1 and user_index % 3 == 0:
+        return "swap_or_free"
+    return "swap"
 
 
 async def main() -> None:
@@ -182,16 +226,22 @@ async def main() -> None:
             if (i + 1) % 20 == 0:
                 print(f"  {i + 1}/{NUM_USERS} users created")
 
-    print(f"Seeding {NUM_LISTINGS} listings across {', '.join(CATEGORIES)}...")
-    per_category = NUM_LISTINGS // len(CATEGORIES)
-    for category in CATEGORIES:
-        for _ in range(per_category):
-            owner_uid = random.choice(user_uids)
-            listing_id = await add_listing(
-                pool, owner_uid, category, num_images=0, **listing_overrides(category)
-            )
-            await seed_images(pool, owner_uid, listing_id, category, count=random.randint(2, 4))
-        print(f"  {per_category} {category} listings seeded")
+    total = NUM_USERS * len(CATEGORIES) * LISTINGS_PER_CATEGORY
+    print(f"Seeding {total} listings: {LISTINGS_PER_CATEGORY} per user in each of {', '.join(CATEGORIES)}...")
+    counts: dict[str, int] = {}
+    for user_index, owner_uid in enumerate(user_uids):
+        for category in CATEGORIES:
+            for listing_index in range(LISTINGS_PER_CATEGORY):
+                fields = {**listing_overrides(category), "status": "published"}
+                offer_type = offer_type_for(category, user_index, listing_index)
+                if offer_type:
+                    fields["offer_type"] = offer_type
+                    counts[offer_type] = counts.get(offer_type, 0) + 1
+                listing_id = await add_listing(pool, owner_uid, category, num_images=0, **fields)
+                await seed_images(pool, owner_uid, listing_id, category, count=random.randint(2, 4))
+        if (user_index + 1) % 20 == 0:
+            print(f"  listings for {user_index + 1}/{NUM_USERS} users seeded")
+    print(f"  items by offer type: {counts} (homes are always swaps)")
 
     await pool.close()
 
