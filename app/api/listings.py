@@ -197,18 +197,24 @@ async def create_listing(
     #
     # TODO(scaling): Move image bytes OFF this server entirely.
     # Today every uploaded byte flows THROUGH this Cloud Run instance: we receive
-    # the full multipart payload, PIL-optimize each image (CPU heavy), then re-upload
-    # to GCS - all while the client's request hangs open. That costs upload bandwidth,
-    # memory and CPU on the request path, and risks OOM under concurrent uploads.
+    # the full multipart payload and pass each image to GCS unchanged, while the
+    # client's request hangs open. That costs upload bandwidth and memory on the
+    # request path, and risks OOM under concurrent uploads.
+    #
+    # Images are NOT resized or optimized anywhere (not here, not in the frontend,
+    # not by Cloudflare: worker.js only proxies the file). The original file is
+    # stored as uploaded, including its EXIF metadata, which can hold the GPS
+    # location where the photo was taken.
     #
     # Target architecture (do this when uploads start hurting, not before):
     #   1. Client asks for upload slots -> this endpoint returns short-lived GCS
     #      *signed upload URLs* (just signatures, no bytes touch us).
     #   2. Client uploads each image DIRECTLY to GCS, bypassing this server.
     #   3. Client posts back the object paths; we only write the listing + image
-    #      rows (tiny, fast) - no bytes, no PIL here.
+    #      rows (tiny, fast) - no image bytes here.
     #   4. A GCS "object finalized" event (Eventarc -> a Cloud Run worker, or
-    #      Cloud Tasks) does the resize/optimize/thumbnail OFF the request path.
+    #      Cloud Tasks) strips metadata (GPS) and does the resize/optimize/thumbnail
+    #      OFF the request path.
     #      If that worker dies mid-job it's retried durably (Cloud Run-safe),
     #      unlike in-process background work which is killed on scale-in.
     # Net: this endpoint handles only small JSON; heavy work is async + retryable.
