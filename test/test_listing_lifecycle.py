@@ -220,3 +220,14 @@ async def test_public_profile_shows_history_but_not_paused(create_db_pool):
     assert shown == {jacket: "swapped", available: "published"}
     assert paused not in shown
 
+
+async def test_public_profile_sends_the_photo_as_hero_image_url(create_db_pool):
+    """The profile page reads heroImageUrl; it showed "No image" while this was hero_image_url."""
+    owner = await add_user(create_db_pool)
+    jacket = await listing(create_db_pool, owner, "clothes")
+
+    profile = (await call("get", f"/api/users/{owner}/listings")).json()["listings"]
+    card = next(item for item in profile if item["listingId"] == jacket)
+
+    assert card["heroImageUrl"] == f"https://cdn.swapwithus.com/clothes/{jacket}.jpg"
+    assert "hero_image_url" not in card

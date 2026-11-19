@@ -208,6 +208,9 @@ async def get_user_listings(uid: str, request: Request):
                 for row in rows:
                     listing_dict = dict(row)
                     listing_dict["listingId"] = str(listing_dict.pop("listing_id"))
+                    # camelCase like listingId: the profile page reads heroImageUrl (it showed
+                    # "No image" on every card while this was sent as hero_image_url)
+                    listing_dict["heroImageUrl"] = listing_dict.pop("hero_image_url")
                     all_listings.append(listing_dict)
 
             # Sort all listings by created_at desc
