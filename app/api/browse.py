@@ -7,6 +7,7 @@ from app.constants import LISTING_CATEGORIES
 from app.database.connection import get_pool_from_request
 from app.middleware.rate_limit import limiter
 from app.services.listing_privacy import PRIVATE_LISTING_FIELDS
+from app.utils.cdn_auth import cdn_url_sql
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -95,9 +96,7 @@ async def browse_homes(
                             json_build_object(
                                 'id', i.listing_id,
                                 'public_url', i.public_url,
-                                'cdn_url',
-                                    'https://cdn.swapwithus.com/' || c.listing_category || '/' ||
-                                    split_part(i.public_url, 'storage.googleapis.com/swapwithus-listing-images/' || c.listing_category || '/', 2),
+                                'cdn_url', {cdn_url_sql()},
                                 'tag', i.tag,
                                 'caption', i.caption,
                                 'is_hero', i.is_hero,
@@ -154,9 +153,7 @@ async def browse_homes(
                             json_build_object(
                                 'id', i.listing_id,
                                 'public_url', i.public_url,
-                                'cdn_url',
-                                    'https://cdn.swapwithus.com/{selected_category}/' ||
-                                    split_part(i.public_url, 'storage.googleapis.com/swapwithus-listing-images/{selected_category}/', 2),
+                                'cdn_url', {cdn_url_sql()},
                                 'tag', i.tag,
                                 'caption', i.caption,
                                 'is_hero', i.is_hero,

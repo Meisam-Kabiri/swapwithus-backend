@@ -8,6 +8,7 @@ from app.database.connection import get_pool_from_request
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
 from app.services.listing_privacy import strip_private_listing_fields
+from app.utils.cdn_auth import build_cdn_image_url
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -115,8 +116,7 @@ async def get_favorites(
             favorites.sort(key=lambda f: f["favorited_at"], reverse=True)  # newest like first
             for favorite in favorites:
                 if favorite.get("hero_image_url"):
-                    blob_path = favorite["hero_image_url"].split("swapwithus-listing-images/")[-1]
-                    favorite["cdn_url"] = f"https://cdn.swapwithus.com/{blob_path}"
+                    favorite["cdn_url"] = build_cdn_image_url(favorite["hero_image_url"])
             return favorites
         except Exception as e:
             logger.error(f"Error fetching favorites: {e}")

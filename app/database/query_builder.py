@@ -1,6 +1,7 @@
 import json
 
 from app.constants import JSONB_FIELDS_BY_TABLE, LISTING_CATEGORIES, VALID_TABLE_NAMES
+from app.utils.cdn_auth import cdn_url_sql
 
 
 class QueryBuilder:
@@ -125,8 +126,7 @@ class QueryBuilder:
                     json_agg(
                         json_build_object(
                             'public_url', i.public_url,
-                            'cdn_url', 'https://cdn.swapwithus.com/{gcloud_folder_name}/' ||
-                                split_part(i.public_url, 'storage.googleapis.com/swapwithus-listing-images/{gcloud_folder_name}/', 2),
+                            'cdn_url', {cdn_url_sql()},
                             'tag', i.tag,
                             'caption', i.caption,
                             'is_hero', i.is_hero,
@@ -171,8 +171,7 @@ class QueryBuilder:
                     json_agg(
                         json_build_object(
                             'public_url', i.public_url,
-                            'cdn_url', 'https://cdn.swapwithus.com/{category}/' ||
-                                split_part(i.public_url, 'storage.googleapis.com/swapwithus-listing-images/{category}/', 2),
+                            'cdn_url', {cdn_url_sql()},
                             'tag', i.tag,
                             'caption', i.caption,
                             'is_hero', i.is_hero,

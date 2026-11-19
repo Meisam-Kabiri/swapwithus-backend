@@ -12,6 +12,7 @@ from app.middleware.rate_limit import limiter
 from app.models.user import UserCreate, UserUpdate
 from app.services.gcp_image_service import delete_all_images_from_storage
 from app.services.listing_privacy import can_view_full_identity, first_name_only
+from app.utils.cdn_auth import cdn_url_sql
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -180,7 +181,7 @@ async def get_user_listings(uid: str, request: Request):
                 rows = await conn.fetch(
                     f"""
                     SELECT listing_id, '{category}' as category, title, city, country, created_at,
-                           (SELECT cdn_url FROM images WHERE listing_id = l.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
+                           (SELECT {cdn_url_sql('public_url')} FROM images WHERE listing_id = l.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
                     FROM {category} l
                     WHERE owner_firebase_uid = $1
                     ORDER BY created_at DESC

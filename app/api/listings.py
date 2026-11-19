@@ -26,6 +26,7 @@ from app.services.gcp_image_service import (delete_all_images_from_storage,
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
                                           can_view_exact_location)
 from app.services.wishlist_matcher import match_new_listing_against_wishlists
+from app.utils.cdn_auth import build_cdn_image_url, cdn_url_sql
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -233,15 +234,8 @@ async def create_listing(
         public_url = uploaded_urls[index]
         image_record["public_url"] = public_url
 
-        # Convert public URL to CDN URL
-        # From: https://storage.googleapis.com/swapwithus-listing-images/homes/listing-id.jpg
-        # To:   https://cdn.swapwithus.com/homes/listing-id.jpg
-        blob_path = public_url.split("swapwithus-listing-images/")[
-            -1
-        ]  # e.g., "homes/listing_id.jpg"
-
-        # Build CDN URL directly (category should already be plural from frontend)
-        image_record["cdn_url"] = f"https://cdn.swapwithus.com/{blob_path}"
+        # e.g. https://cdn.swapwithus.com/homes/listing-id.jpg (local: the storage emulator)
+        image_record["cdn_url"] = build_cdn_image_url(public_url)
 
         image_table_records.append(image_record)
 
@@ -385,8 +379,7 @@ async def get_listing_detail(
                     json_agg(
                         json_build_object(
                             'public_url', i.public_url,
-                            'cdn_url', 'https://cdn.swapwithus.com/{gcloud_folder_name}/' ||
-                                split_part(i.public_url, 'storage.googleapis.com/swapwithus-listing-images/{gcloud_folder_name}/', 2),
+                            'cdn_url', {cdn_url_sql()},
                             'tag', i.tag,
                             'caption', i.caption,
                             'is_hero', i.is_hero,
@@ -616,11 +609,7 @@ async def update_home_listing(
         # Use the uploaded URL
         image_record["public_url"] = public_url
 
-        # Convert public URL to CDN URL for new images
-        blob_path = public_url.split("swapwithus-listing-images/")[-1]
-
-        # Build CDN URL directly (category should already be plural from frontend)
-        image_record["cdn_url"] = f"https://cdn.swapwithus.com/{blob_path}"
+        image_record["cdn_url"] = build_cdn_image_url(public_url)
 
         # Prepare record for DB
         image_record["owner_firebase_uid"] = user_uid
