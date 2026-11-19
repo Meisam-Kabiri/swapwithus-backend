@@ -4,7 +4,7 @@ Admin-specific models
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.utils import snake_to_camel
 
@@ -12,11 +12,8 @@ from app.models.utils import snake_to_camel
 class DashboardStats(BaseModel):
     """Statistics for admin dashboard overview"""
 
-    model_config = ConfigDict(
-        alias_generator=snake_to_camel,
-        populate_by_name=True,
-        extra="ignore"
-    )
+    # snake_case in responses: the admin dashboard reads snake_case field names
+    model_config = ConfigDict(extra="ignore")
 
     total_users: int
     active_users: int  # Non-banned users
@@ -38,12 +35,8 @@ class DashboardStats(BaseModel):
 class UserManagement(BaseModel):
     """User information for admin management"""
 
-    model_config = ConfigDict(
-        alias_generator=snake_to_camel,
-        populate_by_name=True,
-        extra="ignore",
-        from_attributes=True
-    )
+    # snake_case in responses: the admin dashboard reads snake_case field names
+    model_config = ConfigDict(extra="ignore", from_attributes=True)
 
     owner_firebase_uid: str  # This is the actual field name from database
     email: str
@@ -58,6 +51,8 @@ class UserManagement(BaseModel):
     banned_at: datetime | None
     created_at: datetime
     last_active: datetime | None
+    # Owner accounts (SWAPWITHUS_OWNER_UIDS) can't be banned or demoted
+    is_owner: bool = False
 
 
 class BanUserRequest(BaseModel):
@@ -86,16 +81,23 @@ class BanUserRequest(BaseModel):
         description="Duration of ban in days (if not permanent)"
     )
 
+    @model_validator(mode="after")
+    def duration_matches_permanent(self):
+        if not self.permanent and self.ban_duration_days is None:
+            raise ValueError("A temporary ban needs ban_duration_days")
+        return self
+
+    @property
+    def duration_days(self) -> int | None:
+        """None for a permanent ban."""
+        return None if self.permanent else self.ban_duration_days
+
 
 class SwapManagement(BaseModel):
     """Swap information for admin management"""
 
-    model_config = ConfigDict(
-        alias_generator=snake_to_camel,
-        populate_by_name=True,
-        extra="ignore",
-        from_attributes=True
-    )
+    # snake_case in responses: the admin dashboard reads snake_case field names
+    model_config = ConfigDict(extra="ignore", from_attributes=True)
 
     id: str  # Changed from int to str since swap_id is UUID
     requester_uid: str
@@ -111,19 +113,36 @@ class SwapManagement(BaseModel):
     accepted_at: datetime | None
     completed_at: datetime | None
     cancelled_at: datetime | None
+    # gift = one item handed over for free, nothing back
+    is_gift: bool = False
+    legs_count: int = 2
+    cancel_reason: str | None = None
 
 
 class PaginatedResponse(BaseModel):
     """Generic paginated response"""
 
-    model_config = ConfigDict(
-        alias_generator=snake_to_camel,
-        populate_by_name=True,
-        extra="ignore"
-    )
+    # snake_case in responses: the admin dashboard reads snake_case field names
+    model_config = ConfigDict(extra="ignore")
 
     items: list
     total: int
     page: int
     page_size: int
     total_pages: int
+
+
+class AdminReason(BaseModel):
+    """A reason for an admin action (cancelling a swap, removing or restoring a listing)."""
+
+    model_config = ConfigDict(alias_generator=snake_to_camel, populate_by_name=True, extra="ignore")
+
+    reason: str = Field(..., min_length=10, max_length=500)
+
+
+class AdminNotes(BaseModel):
+    """Optional notes, for example why a report was dismissed."""
+
+    model_config = ConfigDict(alias_generator=snake_to_camel, populate_by_name=True, extra="ignore")
+
+    notes: str | None = Field(None, max_length=1000)

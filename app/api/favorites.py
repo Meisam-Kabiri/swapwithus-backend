@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.constants import LISTING_CATEGORIES
 from app.database.connection import get_pool_from_request
 from app.database.listing_lookup import find_listing_category
+from app.services.moderation import not_from_banned_owner_sql
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
 from app.services.listing_privacy import strip_private_listing_fields
@@ -101,6 +102,7 @@ async def get_favorites(
                     JOIN {category} l ON l.listing_id = f.listing_id
                     LEFT JOIN images i ON i.listing_id = f.listing_id AND i.is_hero = TRUE
                     WHERE f.owner_firebase_uid = $1 AND f.category = '{category}'
+                      AND {not_from_banned_owner_sql('l')}
                     """,
                     user_id,
                 )

@@ -34,7 +34,7 @@ def create_others_table_sql():
         defects      VARCHAR(500),
         description  TEXT,
 
-        status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent')),
+        status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent', 'removed')),
         -- the last completed swap this listing was part of
         swap_chain_id UUID REFERENCES swap_chains(chain_id) ON DELETE SET NULL,
         created_at  TIMESTAMPTZ DEFAULT NOW(),

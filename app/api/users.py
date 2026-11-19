@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES
+from app.services.moderation import not_from_banned_owner_sql
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
                                  get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
@@ -199,6 +200,7 @@ async def get_user_listings(uid: str, request: Request):
                     FROM {category} l
                     -- available ones and the history (swapped, given, lent), not paused or drafts
                     WHERE owner_firebase_uid = $1 AND status IN ('published', 'swapped', 'given', 'lent')
+                      AND {not_from_banned_owner_sql('l')}
                     ORDER BY created_at DESC
                     """,
                     uid,

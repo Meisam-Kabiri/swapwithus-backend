@@ -24,12 +24,15 @@ OFFER_TYPE_CATEGORIES = ["books", "clothes", "caravans", "others"]
 #   published  available, shown in browse     paused  hidden by the owner for a while
 #   swapped    swapped away for good          given   given away for free
 #   lent       lent out, comes back           draft   not finished (nothing creates it yet)
-ListingStatus = Literal["draft", "published", "paused", "swapped", "given", "lent"]
+#   removed    taken down by an admin; only an admin can restore it
+ListingStatus = Literal["draft", "published", "paused", "swapped", "given", "lent", "removed"]
 # The only statuses an owner can set by editing a listing. swapped/given/lent come from a
 # completed swap, and lent goes back to published through "mark as returned".
 OwnerSettableStatus = Literal["published", "paused"]
 # Listings that are part of swap history: hidden from browse and can't be deleted
 HISTORY_STATUSES = ("swapped", "given", "lent")
+# Statuses the owner can't change by editing the listing
+OWNER_LOCKED_STATUSES = (*HISTORY_STATUSES, "removed")
 # Swaps of these are a stay or a trip: the listing stays published after the swap
 TEMPORARY_SWAP_CATEGORIES = ("homes", "caravans")
 

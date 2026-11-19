@@ -4,6 +4,7 @@ from async_lru import alru_cache
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.constants import LISTING_CATEGORIES
+from app.services.moderation import not_from_banned_owner_sql
 from app.database.connection import get_pool_from_request
 from app.middleware.rate_limit import limiter
 from app.services.listing_privacy import PRIVATE_LISTING_FIELDS
@@ -75,7 +76,7 @@ async def browse_homes(
             if selected_category == "all":
                 # Combine all listing categories dynamically with uniform columns
                 union_parts = [
-                    f"SELECT '{cat}' AS listing_category, listing_id, title, city, country, created_at, owner_firebase_uid, to_jsonb(l.*) AS data FROM {cat} l WHERE l.status = 'published'"
+                    f"SELECT '{cat}' AS listing_category, listing_id, title, city, country, created_at, owner_firebase_uid, to_jsonb(l.*) AS data FROM {cat} l WHERE l.status = 'published' AND {not_from_banned_owner_sql('l')}"
                     for cat in LISTING_CATEGORIES
                 ]
                 union_sql = " UNION ALL ".join(union_parts)
@@ -118,7 +119,7 @@ async def browse_homes(
                 """
 
                 count_parts = [
-                    f"SELECT COUNT(*) FROM {cat} l WHERE l.status = 'published'"
+                    f"SELECT COUNT(*) FROM {cat} l WHERE l.status = 'published' AND {not_from_banned_owner_sql('l')}"
                     for cat in LISTING_CATEGORIES
                 ]
                 query_count = " + ".join([f"({cp})" for cp in count_parts])
@@ -166,7 +167,7 @@ async def browse_homes(
                         ) AS images
                     FROM {selected_category} h
                     INNER JOIN images i ON i.listing_id = h.listing_id
-                    WHERE h.status = 'published'
+                    WHERE h.status = 'published' AND {not_from_banned_owner_sql('h')}
                     GROUP BY h.listing_id
                     ORDER BY
                         CASE
@@ -179,7 +180,7 @@ async def browse_homes(
                 """
                 query_count_sql = (
                     f"SELECT COUNT(*) FROM {selected_category} l "
-                    f"WHERE l.status = 'published';"
+                    f"WHERE l.status = 'published' AND {not_from_banned_owner_sql('l')};"
                 )
 
                 total_count = await conn.fetchval(query_count_sql) or 0

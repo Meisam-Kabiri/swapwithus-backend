@@ -17,7 +17,7 @@ def create_books_table_sql():
       listing_id UUID PRIMARY KEY,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       -- published, paused, swapped, given or lent; never moved to another owner
-      status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent')),
+      status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent', 'removed')),
       swap_chain_id UUID REFERENCES swap_chains(chain_id) ON DELETE SET NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 

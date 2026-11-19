@@ -13,7 +13,8 @@ from typing import List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ValidationError
 
-from app.constants import ACCOUNT_HAS_NO_EMAIL, HISTORY_STATUSES, LISTING_CATEGORIES
+from app.constants import (ACCOUNT_HAS_NO_EMAIL, HISTORY_STATUSES, LISTING_CATEGORIES,
+                           OWNER_LOCKED_STATUSES)
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
@@ -23,6 +24,7 @@ from app.models.image import ImageMetadataCollection
 from app.models.listing_registry import LISTING_MODELS
 from app.services.gcp_image_service import (delete_all_images_from_storage,
                                             delete_image_from_storage, upload_photo_to_storage)
+from app.services.moderation import is_banned
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
                                           can_view_exact_location)
 from app.services.wishlist_matcher import match_new_listing_against_wishlists
@@ -397,6 +399,12 @@ async def get_listing_detail(
                 raise HTTPException(404, "Listing not found")
             # convert the images JSON string to list
             listing_dict = dict(listing)
+            # Listings of banned users, and listings removed by an admin, are only visible to their owner
+            owner_uid = listing_dict["owner_firebase_uid"]
+            if viewer_uid != owner_uid and (
+                listing_dict.get("status") == "removed" or await is_banned(conn, owner_uid)
+            ):
+                raise HTTPException(404, "Listing not found")
             listing = LISTING_MODELS[category].response.model_validate(listing_dict)
 
             show_exact_location = category == "homes" and await can_view_exact_location(
@@ -558,7 +566,9 @@ async def update_home_listing(
 
     # Owners can pause and publish, but not bring back an item that already left in a swap.
     # A lent item comes back through POST /{category}/{listing_id}/returned instead.
-    if "status" in listing_data_dict and current["status"] in HISTORY_STATUSES:
+    if "status" in listing_data_dict and current["status"] in OWNER_LOCKED_STATUSES:
+        if current["status"] == "removed":
+            raise HTTPException(409, "This listing was removed by SwapWithUs and can't be published again")
         hint = " Use 'mark as returned' when it's back." if current["status"] == "lent" else ""
         raise HTTPException(409, f"This listing was {current['status']} in a swap.{hint}")
 

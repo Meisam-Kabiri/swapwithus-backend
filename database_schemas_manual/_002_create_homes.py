@@ -70,7 +70,7 @@ def create_homes_table_sql():
       description TEXT NULL,
 
       -- Status
-      status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent')),
+      status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent', 'removed')),
       -- the last completed swap (homes stay published after a swap: it was a stay)
       swap_chain_id UUID REFERENCES swap_chains(chain_id) ON DELETE SET NULL,
 

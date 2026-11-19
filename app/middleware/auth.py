@@ -7,6 +7,10 @@ from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
 
 from app.logging_config import set_log_user
+from app.services.moderation import is_banned
+
+# A banned user may still delete their account (their right to erasure)
+_ALLOWED_WHILE_BANNED = {("DELETE", "/api/users/me")}
 
 # Initialize Firebase Admin (only once)
 if not firebase_admin._apps:
@@ -51,14 +55,30 @@ def _decode_firebase_token(request: Request) -> dict:
     return decoded_token
 
 
-def extract_firebase_user_uid(request: Request) -> str:
-    """Return the UID of the logged-in user."""
-    return _decode_firebase_token(request)["uid"]
+async def _refuse_banned_user(request: Request, uid: str) -> None:
+    """Every logged-in request goes through here: a banned user gets 403."""
+    if (request.method, request.url.path) in _ALLOWED_WHILE_BANNED:
+        return
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        # No database at all means nothing works anyway; never let a request through unchecked
+        raise HTTPException(status_code=503, detail="Service unavailable")
+    async with pool.acquire() as conn:
+        if await is_banned(conn, uid):
+            raise HTTPException(status_code=403, detail="Your account has been suspended")
 
 
-def get_firebase_user(request: Request) -> FirebaseUser:
+async def extract_firebase_user_uid(request: Request) -> str:
+    """Return the UID of the logged-in user (refuses banned users)."""
+    uid = _decode_firebase_token(request)["uid"]
+    await _refuse_banned_user(request, uid)
+    return uid
+
+
+async def get_firebase_user(request: Request) -> FirebaseUser:
     """Return the logged-in user's identity as verified by Firebase, for when more than the UID is needed."""
     decoded_token = _decode_firebase_token(request)
+    await _refuse_banned_user(request, decoded_token["uid"])
     return FirebaseUser(
         uid=decoded_token["uid"],
         email=decoded_token.get("email"),
@@ -68,13 +88,13 @@ def get_firebase_user(request: Request) -> FirebaseUser:
     )
 
 
-def get_optional_firebase_uid(request: Request) -> str | None:
+async def get_optional_firebase_uid(request: Request) -> str | None:
     """
     For public endpoints that return more to signed-in users. A missing or invalid
-    token means an anonymous viewer, so the caller serves only public data.
+    token, or a banned user, means an anonymous viewer, so the caller serves only public data.
     """
     try:
-        return extract_firebase_user_uid(request)
+        return await extract_firebase_user_uid(request)
     except HTTPException:
         return None
 

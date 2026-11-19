@@ -30,6 +30,7 @@ operations open their own transaction so they are atomic.
 import logging
 
 from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES, TEMPORARY_SWAP_CATEGORIES
+from app.services.moderation import not_from_banned_owner_sql
 from app.services.swap_chain_finder import SwapChain, SwapEdge, find_swap_chains
 
 logger = logging.getLogger(__name__)
@@ -140,12 +141,14 @@ async def _assert_listings_available(conn, legs: list[SwapEdge]) -> None:
     for leg in legs:
         if leg.category not in LISTING_CATEGORIES:
             raise ValueError(f"Unknown category: {leg.category}")
-        status = await conn.fetchval(
-            f"SELECT status FROM {leg.category} WHERE listing_id = $1", leg.listing_id
+        row = await conn.fetchrow(
+            f"SELECT l.status, {not_from_banned_owner_sql('l')} AS owner_ok "
+            f"FROM {leg.category} l WHERE l.listing_id = $1",
+            leg.listing_id,
         )
-        if status is None:
+        if row is None:
             raise LookupError(f"Listing {leg.listing_id} not found")
-        if status != "published":
+        if row["status"] != "published" or not row["owner_ok"]:
             raise ValueError("This item is no longer available")
 
 
