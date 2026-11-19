@@ -483,21 +483,22 @@ async def add_review(
 async def add_favorite(
     pool,
     user_uid: str,
-    listing_id: str
+    listing_id: str,
+    category: str = "homes",
 ) -> None:
     """
     Insert a test favorite into the database
 
     Example:
-        await add_favorite(pool, user_id, listing_id)
+        await add_favorite(pool, user_id, listing_id, "books")
     """
     await pool.execute(
         """
-        INSERT INTO favorites (user_uid, listing_id, created_at)
-        VALUES ($1, $2, $3)
+        INSERT INTO favorites (owner_firebase_uid, listing_id, category, created_at)
+        VALUES ($1, $2, $3, $4)
         ON CONFLICT DO NOTHING
         """,
-        user_uid, listing_id, datetime.utcnow()
+        user_uid, listing_id, category, datetime.utcnow()
     )
 
 

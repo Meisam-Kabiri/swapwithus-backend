@@ -196,7 +196,7 @@ async def test_favorites_hide_exact_location(create_db_pool):
     _, listing_id = await make_home(create_db_pool)
     fan = await add_user(create_db_pool)
     await create_db_pool.execute(
-        "INSERT INTO favorites (owner_firebase_uid, listing_id) VALUES ($1, $2)",
+        "INSERT INTO favorites (owner_firebase_uid, listing_id, category) VALUES ($1, $2, 'homes')",
         fan,
         listing_id,
     )
@@ -333,7 +333,7 @@ async def test_favorites_hide_owner_details_on_old_home_rows(create_db_pool):
     )
     fan = await add_user(create_db_pool)
     await create_db_pool.execute(
-        "INSERT INTO favorites (owner_firebase_uid, listing_id) VALUES ($1, $2)", fan, listing_id
+        "INSERT INTO favorites (owner_firebase_uid, listing_id, category) VALUES ($1, $2, 'homes')", fan, listing_id
     )
     app.dependency_overrides[extract_firebase_user_uid] = lambda: fan
 

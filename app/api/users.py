@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
-from app.constants import ACCOUNT_HAS_NO_EMAIL
+from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
                                  get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
@@ -16,6 +16,11 @@ from app.services.listing_privacy import can_view_full_identity, first_name_only
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+
+# IDs of every listing a user owns, in all category tables ($1 = the user's uid)
+OWN_LISTING_IDS_SQL = " UNION ALL ".join(
+    f"SELECT listing_id FROM {category} WHERE owner_firebase_uid = $1" for category in LISTING_CATEGORIES
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -314,16 +319,14 @@ async def delete_my_account(
 
                 # Clean up favorites referencing this user's listings
                 await conn.execute(
-                    """
+                    f"""
                     DELETE FROM favorites
-                    WHERE listing_id IN (
-                        SELECT listing_id FROM images WHERE owner_firebase_uid = $1
-                    )
+                    WHERE listing_id IN ({OWN_LISTING_IDS_SQL})
                     """,
                     uid,
                 )
 
-                # Delete user (CASCADE will delete homes, books, caravans, clothes, images, and user favorites from DB)
+                # Delete user (CASCADE deletes their listings in every category table, images, and their own favorites)
                 result = await conn.execute("DELETE FROM users WHERE owner_firebase_uid = $1", uid)
                 if result == "DELETE 0":
                     raise HTTPException(status_code=404, detail="User not found")

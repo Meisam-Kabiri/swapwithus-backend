@@ -9,7 +9,9 @@ def create_favorites_table_sql():
     return """
   CREATE TABLE if not exists favorites (
   owner_firebase_uid  VARCHAR(100) NOT NULL REFERENCES users(owner_firebase_uid)  ON DELETE CASCADE,
-  listing_id  UUID NOT NULL REFERENCES homes(listing_id) ON DELETE CASCADE,
+  -- No foreign key: listings live in four tables. The backend checks the listing exists.
+  listing_id  UUID NOT NULL,
+  category    VARCHAR(20) NOT NULL CHECK (category IN ('homes', 'books', 'caravans', 'clothes')),
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_firebase_uid, listing_id)
 );
