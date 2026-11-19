@@ -64,6 +64,17 @@ def _blocking_upload(file_content: bytes, bucket_name: str, blob_name: str, cont
     return blob_name, content_type
 
 
+def _public_url(bucket_name: str, blob_name: str) -> str:
+    """
+    Address the browser uses to load the photo.
+    Locally the photo is in the emulator, so point there; otherwise it is real Google Storage.
+    """
+    emulator = _emulator_host()
+    if emulator:
+        return f"{emulator.rstrip('/')}/{bucket_name}/{blob_name}"
+    return f"https://storage.googleapis.com/{bucket_name}/{blob_name}"
+
+
 async def upload_photo_to_storage(
     photo: UploadFile, listing_id: str, category: str = "general"
 ) -> str:
@@ -113,7 +124,7 @@ async def upload_photo_to_storage(
         )
 
         # Return public URL
-        public_url = f"https://storage.googleapis.com/{bucket_name}/{blob_name}"
+        public_url = _public_url(bucket_name, blob_name)
 
         logger.info(f"Successfully uploaded photo: {blob_name}")
 
@@ -140,9 +151,10 @@ def _blocking_delete(public_url: str) -> bool:
     try:
         bucket_name = os.getenv("GOOGLE_CLOUD_STORAGE_BUCKET", "swapwithus-listing-images")
 
-        # Extract blob_name from public URL
-        # Format: https://storage.googleapis.com/bucket-name/path/to/file.jpg
-        blob_name = public_url.split(f"storage.googleapis.com/{bucket_name}/")[1]
+        # Extract blob_name from public URL. Format (see _public_url):
+        #   https://storage.googleapis.com/bucket-name/path/to/file.jpg   (live)
+        #   http://localhost:4443/bucket-name/path/to/file.jpg            (local emulator)
+        blob_name = public_url.split(f"/{bucket_name}/", 1)[1]
 
         logger.info(f"Attempting to delete blob: {blob_name} from bucket: {bucket_name}")
 
