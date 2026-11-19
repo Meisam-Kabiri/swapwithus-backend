@@ -9,7 +9,8 @@ logger.setLevel(logging.INFO)
 
 
 async def test_browse_homes_pagination(create_db_pool):
-    number_of_homelistings = await create_db_pool.fetchval("SELECT COUNT(*) FROM homes")
+    # browse counts only available listings (paused, swapped, given and lent are hidden)
+    number_of_homelistings = await create_db_pool.fetchval("SELECT COUNT(*) FROM homes WHERE status = 'published'")
     number_of_images = await create_db_pool.fetchval(
         "SELECT COUNT(*) FROM images where category='homes'"
     )

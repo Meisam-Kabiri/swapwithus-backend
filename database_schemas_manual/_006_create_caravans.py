@@ -78,7 +78,9 @@ def create_caravans_table_sql():
       profile_image VARCHAR(500),
 
       -- Status
-      status VARCHAR(20) DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived')),
+      status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent')),
+      -- the last completed swap (caravans stay published after a swap: it was a trip)
+      swap_chain_id UUID REFERENCES swap_chains(chain_id) ON DELETE SET NULL,
 
       -- Timestamps
       created_at TIMESTAMPTZ DEFAULT NOW(),

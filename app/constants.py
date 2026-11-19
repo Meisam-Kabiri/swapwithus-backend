@@ -19,6 +19,20 @@ LISTING_CATEGORIES = list(get_args(ListingCategory))
 OfferType = Literal["swap", "free", "swap_or_free"]
 OFFER_TYPE_CATEGORIES = ["books", "clothes", "caravans", "others"]
 
+# Where a listing is in its life. Listings never change owner: when a swap completes they get
+# a status and are hidden from browse (see migration a7b8c9d0e1f2).
+#   published  available, shown in browse     paused  hidden by the owner for a while
+#   swapped    swapped away for good          given   given away for free
+#   lent       lent out, comes back           draft   not finished (nothing creates it yet)
+ListingStatus = Literal["draft", "published", "paused", "swapped", "given", "lent"]
+# The only statuses an owner can set by editing a listing. swapped/given/lent come from a
+# completed swap, and lent goes back to published through "mark as returned".
+OwnerSettableStatus = Literal["published", "paused"]
+# Listings that are part of swap history: hidden from browse and can't be deleted
+HISTORY_STATUSES = ("swapped", "given", "lent")
+# Swaps of these are a stay or a trip: the listing stays published after the swap
+TEMPORARY_SWAP_CATEGORIES = ("homes", "caravans")
+
 ACCOUNT_HAS_NO_EMAIL = (
     "Your login didn't share an email address. Please sign up with one, or allow access to it."
 )

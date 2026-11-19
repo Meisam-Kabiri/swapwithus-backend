@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.constants import OfferType
+from app.constants import OfferType, ListingStatus, OwnerSettableStatus
 from app.models.image import ImageMetadataItem
 from app.models.utils import make_partial, snake_to_camel
 
@@ -44,13 +44,18 @@ class BookListingCreate(BaseModel):
     genre_tags: List[str] | None = Field(default_factory=list)
 
     # Status (will default in DB)
-    # status: Literal["draft", "published", "archived"] | None = "draft"
+    # Owners can only publish or pause (database default: published)
+    status: OwnerSettableStatus | None = None
 
 
 class BookListingResponse(BookListingCreate):
     """Book listing with images for API responses"""
 
     owner_firebase_uid: str
+    # Every status, including the ones a completed swap sets (swapped, given, lent)
+    status: ListingStatus | None = None
+    # The last completed swap this listing was part of
+    swap_chain_id: UUID | None = None
     images: List[ImageMetadataItem] | None = Field(default_factory=list)
 
     @field_validator("images", mode="before")

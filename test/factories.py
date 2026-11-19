@@ -352,6 +352,8 @@ async def add_listing(
     """
     import json
     listing_id = listing_id or str(uuid4())
+    # Available unless a test asks otherwise (a random status could be 'paused')
+    kwargs.setdefault("status", "published")
 
     if category == "homes":
         data = HomeListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})

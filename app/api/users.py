@@ -180,10 +180,11 @@ async def get_user_listings(uid: str, request: Request):
             for category in LISTING_CATEGORIES:
                 rows = await conn.fetch(
                     f"""
-                    SELECT listing_id, '{category}' as category, title, city, country, created_at,
+                    SELECT listing_id, '{category}' as category, title, city, country, created_at, status,
                            (SELECT {cdn_url_sql('public_url')} FROM images WHERE listing_id = l.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
                     FROM {category} l
-                    WHERE owner_firebase_uid = $1
+                    -- available ones and the history (swapped, given, lent), not paused or drafts
+                    WHERE owner_firebase_uid = $1 AND status IN ('published', 'swapped', 'given', 'lent')
                     ORDER BY created_at DESC
                     """,
                     uid,

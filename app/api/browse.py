@@ -38,7 +38,8 @@ async def browse_homes(
     page_size: int = Query(20, ge=1, le=100, description="Items per page (max 100)"),
 ):
     """
-    Browse all listings with location ranking and pagination.
+    Browse available listings (status 'published') with location ranking and pagination.
+    Paused, swapped, given and lent listings are never shown here.
     - Tier 1: Same city
     - Tier 2: Same country (via parameter or cloud edge geo header)
     - Tier 3: Rest of world
@@ -74,7 +75,7 @@ async def browse_homes(
             if selected_category == "all":
                 # Combine all listing categories dynamically with uniform columns
                 union_parts = [
-                    f"SELECT '{cat}' AS listing_category, listing_id, title, city, country, created_at, owner_firebase_uid, to_jsonb({cat}.*) AS data FROM {cat}"
+                    f"SELECT '{cat}' AS listing_category, listing_id, title, city, country, created_at, owner_firebase_uid, to_jsonb(l.*) AS data FROM {cat} l WHERE l.status = 'published'"
                     for cat in LISTING_CATEGORIES
                 ]
                 union_sql = " UNION ALL ".join(union_parts)
@@ -116,7 +117,10 @@ async def browse_homes(
                     LIMIT $3 OFFSET $4;
                 """
 
-                count_parts = [f"SELECT COUNT(*) FROM {cat}" for cat in LISTING_CATEGORIES]
+                count_parts = [
+                    f"SELECT COUNT(*) FROM {cat} l WHERE l.status = 'published'"
+                    for cat in LISTING_CATEGORIES
+                ]
                 query_count = " + ".join([f"({cp})" for cp in count_parts])
                 query_count_sql = f"SELECT ({query_count});"
 
@@ -162,6 +166,7 @@ async def browse_homes(
                         ) AS images
                     FROM {selected_category} h
                     INNER JOIN images i ON i.listing_id = h.listing_id
+                    WHERE h.status = 'published'
                     GROUP BY h.listing_id
                     ORDER BY
                         CASE
@@ -172,7 +177,10 @@ async def browse_homes(
                         h.created_at DESC
                     LIMIT $3 OFFSET $4;
                 """
-                query_count_sql = f"SELECT COUNT(*) FROM {selected_category};"
+                query_count_sql = (
+                    f"SELECT COUNT(*) FROM {selected_category} l "
+                    f"WHERE l.status = 'published';"
+                )
 
                 total_count = await conn.fetchval(query_count_sql) or 0
                 fetched_listings = await conn.fetch(query_listings, target_city, target_country, page_size, offset)

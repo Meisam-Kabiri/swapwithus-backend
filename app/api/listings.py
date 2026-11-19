@@ -13,7 +13,7 @@ from typing import List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ValidationError
 
-from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES
+from app.constants import ACCOUNT_HAS_NO_EMAIL, HISTORY_STATUSES, LISTING_CATEGORIES
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
@@ -413,6 +413,36 @@ async def get_listing_detail(
         raise HTTPException(status_code=500, detail="Failed to fetch listing detail")
 
 
+@router.post("/{category}/{listing_id}/returned")
+@limiter.limit("30/minute")
+async def mark_listing_returned(
+    request: Request,
+    category: str,
+    listing_id: str,
+    user_uid: str = Depends(extract_firebase_user_uid),
+):
+    """A lent item came back: its owner makes it available again (lent -> published)."""
+    if category not in LISTING_CATEGORIES:
+        raise HTTPException(400, "Invalid category provided")
+
+    async with get_pool_from_request(request).acquire() as conn:
+        listing = await conn.fetchrow(
+            f"SELECT owner_firebase_uid, status FROM {category} WHERE listing_id = $1", listing_id
+        )
+        if not listing:
+            raise HTTPException(404, "Listing not found")
+        if listing["owner_firebase_uid"] != user_uid:
+            raise HTTPException(403, "You don't own this listing")
+        if listing["status"] != "lent":
+            raise HTTPException(409, "Only a lent listing can be marked as returned")
+
+        await conn.execute(
+            f"UPDATE {category} SET status = 'published', updated_at = NOW() WHERE listing_id = $1",
+            listing_id,
+        )
+    return {"message": "Listing is available again", "status": "published"}
+
+
 @router.delete("/{category}/{listing_id}")
 @limiter.limit("15/hour")
 async def delete_listing(
@@ -434,15 +464,22 @@ async def delete_listing(
 
     async with get_pool_from_request(request).acquire() as conn:
         # Authorization - verify user owns the listing
-        listing_owner = await conn.fetchval(
-            f"SELECT owner_firebase_uid FROM {category} WHERE listing_id = $1", listing_id
+        listing = await conn.fetchrow(
+            f"SELECT owner_firebase_uid, status FROM {category} WHERE listing_id = $1", listing_id
         )
 
-        if not listing_owner:
+        if not listing:
             raise HTTPException(404, "Listing not found")
 
-        if listing_owner != user_uid:
+        if listing["owner_firebase_uid"] != user_uid:
             raise HTTPException(403, "You don't own this listing")
+
+        # Swapped, given and lent listings are part of a swap's history (the swap, thank-you
+        # notes and reviews point at them), and they're already hidden from browse
+        if listing["status"] in HISTORY_STATUSES:
+            raise HTTPException(
+                409, f"This listing was {listing['status']} in a completed swap, so it's kept as history"
+            )
 
         try:
             async with conn.transaction():
@@ -493,14 +530,14 @@ async def update_home_listing(
 
     # Check if listing belongs to this user
     async with get_pool_from_request(request).acquire() as conn:
-        listing_owner = await conn.fetchval(
-            f"SELECT owner_firebase_uid FROM {category} WHERE listing_id = $1", listing_id
+        current = await conn.fetchrow(
+            f"SELECT owner_firebase_uid, status FROM {category} WHERE listing_id = $1", listing_id
         )
 
-        if not listing_owner:
+        if not current:
             raise HTTPException(404, "Listing not found")
 
-        if listing_owner != user_uid:
+        if current["owner_firebase_uid"] != user_uid:
             raise HTTPException(403, "You don't own this listing")
 
         existing_image_urls = {
@@ -518,6 +555,12 @@ async def update_home_listing(
 
     # An update can't change which listing it is
     listing_data_dict.pop("listing_id", None)
+
+    # Owners can pause and publish, but not bring back an item that already left in a swap.
+    # A lent item comes back through POST /{category}/{listing_id}/returned instead.
+    if "status" in listing_data_dict and current["status"] in HISTORY_STATUSES:
+        hint = " Use 'mark as returned' when it's back." if current["status"] == "lent" else ""
+        raise HTTPException(409, f"This listing was {current['status']} in a swap.{hint}")
 
     metadata_collection = ImageMetadataCollection.model_validate_json(listing)
     metadata_collection_dict = metadata_collection.model_dump(exclude_none=True)

@@ -8,12 +8,16 @@ multi-way (3+) swaps - there is no separate 2-party path.
 Lifecycle (swap_chains.status):
     pending   -> proposed; waiting for every GIVER to accept their leg
     accepted  -> all givers accepted; items are exchanged in real life
-    completed -> every RECEIVER confirmed receipt; ownership transferred
+    completed -> every RECEIVER confirmed receipt; each item gets its after-swap status
     cancelled -> someone declined / cancelled before completion
 
 Per leg:
     accepted  -> the from_user (giver) agreed to the swap
     received  -> the to_user (receiver) confirmed they got the item
+
+Listings never change owner. When a swap completes, each listing gets a status (swapped,
+given or lent) and a link to the swap, and is hidden from browse. Homes and caravans stay
+published: their swap was a stay or a trip.
 
 All functions take an asyncpg connection; the API layer owns the pool. Multi-step
 operations open their own transaction so they are atomic.
@@ -21,7 +25,7 @@ operations open their own transaction so they are atomic.
 
 import logging
 
-from app.constants import LISTING_CATEGORIES
+from app.constants import LISTING_CATEGORIES, TEMPORARY_SWAP_CATEGORIES
 from app.services.swap_chain_finder import SwapChain, SwapEdge, find_swap_chains
 
 logger = logging.getLogger(__name__)
@@ -81,6 +85,10 @@ async def find_suggested_chains(conn, user_uid: str, max_length: int = 3) -> lis
         listing_ids = [leg.listing_id for leg in chain.legs]
         if await listings_already_in_active_chain(conn, listing_ids):
             continue  # an item is already tied up; not a live suggestion
+        try:
+            await _assert_listings_available(conn, chain.legs)
+        except (ValueError, LookupError):
+            continue  # an item was paused, swapped, given away or deleted
         suggestions.append(_serialize_found_chain(chain))
     return suggestions
 
@@ -112,6 +120,20 @@ async def get_listing_owner(conn, category: str, listing_id: str) -> str | None:
     )
 
 
+async def _assert_listings_available(conn, legs: list[SwapEdge]) -> None:
+    """Every listing in the swap must exist and be published (not paused, swapped, given or lent)."""
+    for leg in legs:
+        if leg.category not in LISTING_CATEGORIES:
+            raise ValueError(f"Unknown category: {leg.category}")
+        status = await conn.fetchval(
+            f"SELECT status FROM {leg.category} WHERE listing_id = $1", leg.listing_id
+        )
+        if status is None:
+            raise LookupError(f"Listing {leg.listing_id} not found")
+        if status != "published":
+            raise ValueError("This item is no longer available")
+
+
 async def propose_chain(
     conn,
     legs: list[SwapEdge],
@@ -132,6 +154,7 @@ async def propose_chain(
     listing_ids = [leg.listing_id for leg in legs]
 
     async with conn.transaction():
+        await _assert_listings_available(conn, legs)
         locked = await listings_already_in_active_chain(conn, listing_ids)
         if locked:
             raise ValueError(f"Listings already in an active swap: {locked}")
@@ -221,7 +244,7 @@ async def accept_chain(conn, chain_id: str, user_uid: str) -> dict:
 async def confirm_receipt(conn, chain_id: str, user_uid: str) -> dict:
     """
     The user (a RECEIVER) confirms they got their item. When every receiver has
-    confirmed, the chain completes and ownership transfers.
+    confirmed, the chain completes and each item gets its after-swap status.
     """
     async with conn.transaction():
         await _assert_status(conn, chain_id, "accepted")
@@ -238,12 +261,12 @@ async def confirm_receipt(conn, chain_id: str, user_uid: str) -> dict:
             raise PermissionError("You are not a receiver in this swap, or already confirmed")
 
         if await _all_legs(conn, chain_id, "received"):
-            await _transfer_ownership(conn, chain_id)
             await conn.execute(
                 "UPDATE swap_chains SET status = 'completed', completed_at = NOW(), updated_at = NOW() WHERE chain_id = $1",
                 chain_id,
             )
-            logger.info(f"Chain {chain_id} completed; ownership transferred")
+            await _mark_listings_after_completion(conn, chain_id)
+            logger.info(f"Chain {chain_id} completed")
 
         return await _chain_detail(conn, chain_id)
 
@@ -300,26 +323,40 @@ async def get_chain(conn, chain_id: str, user_uid: str) -> dict:
 
 # --- internals ---------------------------------------------------------------
 
-async def _transfer_ownership(conn, chain_id: str) -> None:
-    """For each leg, move the listing (and its image rows) from giver to receiver."""
-    legs = await conn.fetch(
-        "SELECT from_user, to_user, listing_id, category FROM swap_legs WHERE chain_id = $1",
-        chain_id,
-    )
+def _status_after_completion(category: str, leg_count: int, exchange_mode: str | None) -> str:
+    """
+    What a listing becomes when its swap completes. The owner never changes.
+      homes, caravans      published  (the swap was a stay or a trip, so it's offered again)
+      a lent book          lent       (comes back; the owner marks it as returned)
+      a gift (1-leg chain) given
+      anything else        swapped
+    """
+    if category in TEMPORARY_SWAP_CATEGORIES:
+        return "published"
+    if category == "books" and exchange_mode == "loan":
+        return "lent"
+    if leg_count == 1:
+        return "given"
+    return "swapped"
+
+
+async def _mark_listings_after_completion(conn, chain_id: str) -> None:
+    """Give every listing of a completed chain its after-swap status and a link to the swap."""
+    legs = await conn.fetch("SELECT listing_id, category FROM swap_legs WHERE chain_id = $1", chain_id)
     for leg in legs:
         category = leg["category"]
         if category not in LISTING_CATEGORIES:
             raise ValueError(f"Unknown category on leg: {category}")
         # category is validated against the allowlist, safe to interpolate as a table name
-        await conn.execute(
-            f"UPDATE {category} SET owner_firebase_uid = $1, status = 'swapped', updated_at = NOW() WHERE listing_id = $2",
-            leg["to_user"],
-            leg["listing_id"],
+        exchange_mode = (
+            await conn.fetchval("SELECT exchange_mode FROM books WHERE listing_id = $1", leg["listing_id"])
+            if category == "books" else None
         )
-        # keep the denormalized owner on images in sync with the listing
+        status = _status_after_completion(category, len(legs), exchange_mode)
         await conn.execute(
-            "UPDATE images SET owner_firebase_uid = $1, updated_at = NOW() WHERE listing_id = $2",
-            leg["to_user"],
+            f"UPDATE {category} SET status = $1, swap_chain_id = $2, updated_at = NOW() WHERE listing_id = $3",
+            status,
+            chain_id,
             leg["listing_id"],
         )
 

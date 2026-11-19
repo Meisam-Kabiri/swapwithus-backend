@@ -49,6 +49,10 @@ def create_clothes_table_sql():
 
 
       -- Timestamps
+      -- published, paused, swapped, given or lent; never moved to another owner
+      status VARCHAR(20) NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'paused', 'swapped', 'given', 'lent')),
+      swap_chain_id UUID REFERENCES swap_chains(chain_id) ON DELETE SET NULL,
+
       created_at TIMESTAMPTZ DEFAULT NOW(),
       updated_at TIMESTAMPTZ DEFAULT NOW(),
 
