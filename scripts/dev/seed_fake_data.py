@@ -40,12 +40,6 @@ NUM_USERS = 100
 NUM_LISTINGS = 300
 
 CATEGORIES = ["homes", "books", "caravans", "clothes"]
-CATEGORY_KEYWORDS = {
-    "homes": "house",
-    "books": "book",
-    "caravans": "caravan",
-    "clothes": "clothing",
-}
 
 # Curated real-world data so listings actually look like what they claim to be.
 BOOKS = [
@@ -92,9 +86,10 @@ CLOTHING_BRANDS = [
 ]
 
 
-def loremflickr_url(category: str, seed: int) -> str:
-    keyword = CATEGORY_KEYWORDS[category]
-    return f"https://loremflickr.com/640/480/{keyword}?lock={seed}"
+def placeholder_image_url(seed: int) -> str:
+    # picsum.photos: random photos, the same one for the same seed.
+    # (loremflickr.com, used before, had category photos but its image service went down.)
+    return f"https://picsum.photos/seed/{seed}/640/480"
 
 
 async def create_emulator_user(session: aiohttp.ClientSession, email: str, password: str) -> str:
@@ -111,7 +106,7 @@ async def create_emulator_user(session: aiohttp.ClientSession, email: str, passw
 
 async def seed_images(pool, owner_uid: str, listing_id: str, category: str, count: int) -> None:
     for i in range(count):
-        url = loremflickr_url(category, hash(f"{listing_id}_{i}") % 100_000)
+        url = placeholder_image_url(hash(f"{listing_id}_{i}") % 100_000)
         await pool.execute(
             """
             INSERT INTO images (
@@ -140,6 +135,9 @@ def listing_overrides(category: str) -> dict:
             "title": f"{make} {model}",
             "make": make,
             "model": model,
+            # Realistic length. A random tiny value (e.g. 0.00001) is rounded to 0.0 by the
+            # database, which then rejects it (it must be more than 0)
+            "length_meters": round(random.uniform(4.0, 9.0), 1),
             "country": fake.country()[:100],
             "city": fake.city()[:100],
         }
