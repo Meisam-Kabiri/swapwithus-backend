@@ -66,6 +66,7 @@ jobs:
           test/test_favorites_all_categories.py
           test/test_others_and_offer_type.py
           test/test_listing_lifecycle.py
+          test/test_free_items.py
           test/test_listing_image_ownership.py
           test/test_listing_owner_from_token.py
           test/test_messaging_logs_stay_private.py

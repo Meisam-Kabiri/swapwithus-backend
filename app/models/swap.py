@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.constants import LISTING_CATEGORIES
 from app.models.utils import snake_to_camel
@@ -13,18 +13,31 @@ class SwapCreate(BaseModel):
     # (their_*). The other party is NOT sent by the client - it's derived
     # server-side from their_listing's owner. The client only knows the listing
     # it's looking at, and must not need (or be trusted with) a uid.
-    my_listing_id: str  # UUID as string - the one I give
+    #
+    # my_* can be left out to ask for an item that is offered for free (offer_type "free" or
+    # "swap_or_free"): then nothing is given back.
+    my_listing_id: str | None = None  # UUID as string - the one I give
     their_listing_id: str  # UUID as string - the one I want
-    my_listing_category: str
+    my_listing_category: str | None = None
     their_listing_category: str
     conversation_id: str | None = None
 
     @field_validator("my_listing_category", "their_listing_category")
     @classmethod
-    def validate_category(cls, v: str) -> str:
-        if v not in LISTING_CATEGORIES:
+    def validate_category(cls, v: str | None) -> str | None:
+        if v is not None and v not in LISTING_CATEGORIES:
             raise ValueError(f"category must be one of {LISTING_CATEGORIES}")
         return v
+
+    @model_validator(mode="after")
+    def my_listing_complete_or_absent(self):
+        if (self.my_listing_id is None) != (self.my_listing_category is None):
+            raise ValueError("Send both myListingId and myListingCategory, or neither (to ask for a free item)")
+        return self
+
+    @property
+    def is_free_request(self) -> bool:
+        return self.my_listing_id is None
 
 
 class SwapUpdate(BaseModel):

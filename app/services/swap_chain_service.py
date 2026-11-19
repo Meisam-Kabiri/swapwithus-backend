@@ -11,6 +11,10 @@ Lifecycle (swap_chains.status):
     completed -> every RECEIVER confirmed receipt; each item gets its after-swap status
     cancelled -> someone declined / cancelled before completion
 
+A gift (an item offered for free) is a chain with ONE leg: giver -> receiver, nothing back.
+Several people can ask for the same item at once; when the giver accepts one request, the
+others are declined automatically.
+
 Per leg:
     accepted  -> the from_user (giver) agreed to the swap
     received  -> the to_user (receiver) confirmed they got the item
@@ -25,17 +29,28 @@ operations open their own transaction so they are atomic.
 
 import logging
 
-from app.constants import LISTING_CATEGORIES, TEMPORARY_SWAP_CATEGORIES
+from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES, TEMPORARY_SWAP_CATEGORIES
 from app.services.swap_chain_finder import SwapChain, SwapEdge, find_swap_chains
 
 logger = logging.getLogger(__name__)
 
-# Statuses that still hold an item hostage (so it can't join another chain).
-ACTIVE_STATUSES = ("pending", "accepted")
+# Only an ACCEPTED swap holds an item: it has been promised to someone. Pending requests can
+# coexist (several people may ask for the same item); accepting one declines the others.
+LOCKING_STATUSES = ("accepted",)
+
+# Limits on asking for free items, so one person can't claim everything (for example to resell)
+MAX_OPEN_FREE_REQUESTS = 5
+MAX_FREE_REQUESTS_PER_WEEK = 10
+
+DECLINED_BECAUSE_TAKEN = "The item went to someone else"
+
+
+class RequestLimitReached(Exception):
+    """Too many free-item requests (the API answers 429)."""
 
 
 async def listings_already_in_active_chain(conn, listing_ids: list[str]) -> set[str]:
-    """Return the subset of listing_ids that are already part of a pending/accepted chain."""
+    """Return the subset of listing_ids that are already promised in an accepted chain."""
     if not listing_ids:
         return set()
     rows = await conn.fetch(
@@ -46,7 +61,7 @@ async def listings_already_in_active_chain(conn, listing_ids: list[str]) -> set[
         WHERE l.listing_id = ANY($1::uuid[]) AND c.status = ANY($2)
         """,
         listing_ids,
-        list(ACTIVE_STATUSES),
+        list(LOCKING_STATUSES),
     )
     return {str(r["listing_id"]) for r in rows}
 
@@ -148,8 +163,8 @@ async def propose_chain(
     auto_accept_from_user: if set, that user's leg starts already accepted - used
     for direct requests, where the initiator has implicitly agreed by proposing.
     """
-    if len(legs) < 2:
-        raise ValueError("A swap chain needs at least 2 legs")
+    if not legs:
+        raise ValueError("A swap needs at least one item")
 
     listing_ids = [leg.listing_id for leg in legs]
 
@@ -157,7 +172,7 @@ async def propose_chain(
         await _assert_listings_available(conn, legs)
         locked = await listings_already_in_active_chain(conn, listing_ids)
         if locked:
-            raise ValueError(f"Listings already in an active swap: {locked}")
+            raise ValueError("This item has already been promised to someone else")
 
         chain_row = await conn.fetchrow(
             """
@@ -189,6 +204,66 @@ async def propose_chain(
 
         logger.info(f"Proposed chain {chain_id} with {len(legs)} legs")
         return await _chain_detail(conn, chain_id)
+
+
+async def request_free_item(
+    conn, receiver_uid: str, listing_id: str, category: str, conversation_id: str | None = None
+) -> dict:
+    """
+    Ask for an item that is offered for free: a 1-leg chain (giver -> receiver), nothing back.
+    The giver still has to accept. Limits stop one person from claiming everything.
+    """
+    if category not in OFFER_TYPE_CATEGORIES:
+        raise ValueError("Only items can be given for free")  # homes can't be free
+    listing = await conn.fetchrow(
+        f"SELECT owner_firebase_uid, offer_type FROM {category} WHERE listing_id = $1", listing_id
+    )
+    if not listing:
+        raise LookupError("The requested listing was not found")
+    giver_uid = listing["owner_firebase_uid"]
+    if giver_uid == receiver_uid:
+        raise ValueError("You can't ask for your own item")
+    if listing["offer_type"] not in ("free", "swap_or_free"):
+        raise ValueError("This item is offered for a swap only: offer one of your items")
+
+    # One open request per item and person
+    already_asked = await conn.fetchval(
+        """
+        SELECT 1 FROM swap_chains c JOIN swap_legs l ON l.chain_id = c.chain_id
+        WHERE l.listing_id = $1 AND l.to_user = $2 AND c.status IN ('pending', 'accepted')
+        """,
+        listing_id,
+        receiver_uid,
+    )
+    if already_asked:
+        raise ValueError("You have already asked for this item")
+
+    # Free requests = 1-leg chains where this user receives
+    open_requests, requests_this_week = await conn.fetchrow(
+        """
+        WITH free_requests AS (
+            SELECT c.chain_id, c.status, c.created_at
+            FROM swap_chains c JOIN swap_legs l ON l.chain_id = c.chain_id
+            WHERE l.to_user = $1
+              AND (SELECT COUNT(*) FROM swap_legs x WHERE x.chain_id = c.chain_id) = 1
+        )
+        SELECT COUNT(*) FILTER (WHERE status = 'pending'),
+               COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '7 days')
+        FROM free_requests
+        """,
+        receiver_uid,
+    )
+    if open_requests >= MAX_OPEN_FREE_REQUESTS:
+        raise RequestLimitReached(
+            f"You can have at most {MAX_OPEN_FREE_REQUESTS} open requests for free items"
+        )
+    if requests_this_week >= MAX_FREE_REQUESTS_PER_WEEK:
+        raise RequestLimitReached(
+            f"You can ask for at most {MAX_FREE_REQUESTS_PER_WEEK} free items per week"
+        )
+
+    leg = SwapEdge(giver_uid, receiver_uid, listing_id, category)
+    return await propose_chain(conn, [leg], conversation_id=conversation_id)
 
 
 async def propose_suggested_chain(conn, user_uid: str, legs: list[SwapEdge]) -> dict:
@@ -232,11 +307,40 @@ async def accept_chain(conn, chain_id: str, user_uid: str) -> dict:
             raise PermissionError("You are not a giver in this swap, or already accepted")
 
         if await _all_legs(conn, chain_id, "accepted"):
+            legs = await conn.fetch("SELECT listing_id, category FROM swap_legs WHERE chain_id = $1", chain_id)
+            # Lock the listing rows, so two requests for the same item can't both be accepted
+            # at the same moment: the second waits here, then sees the item is promised.
+            for leg in legs:
+                if leg["category"] not in LISTING_CATEGORIES:
+                    raise ValueError(f"Unknown category on leg: {leg['category']}")
+                await conn.execute(
+                    f"SELECT 1 FROM {leg['category']} WHERE listing_id = $1 FOR UPDATE", leg["listing_id"]
+                )
+            listing_ids = [str(leg["listing_id"]) for leg in legs]
+            await _assert_listings_available(
+                conn, [SwapEdge("", "", str(leg["listing_id"]), leg["category"]) for leg in legs]
+            )
+            if await listings_already_in_active_chain(conn, listing_ids):
+                raise ValueError("This item has already been promised to someone else")
+
             await conn.execute(
                 "UPDATE swap_chains SET status = 'accepted', updated_at = NOW() WHERE chain_id = $1",
                 chain_id,
             )
-            logger.info(f"Chain {chain_id} fully accepted")
+            declined = await conn.fetch(
+                """
+                UPDATE swap_chains
+                SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = $2, updated_at = NOW()
+                WHERE status = 'pending' AND chain_id <> $1 AND chain_id IN (
+                    SELECT chain_id FROM swap_legs WHERE listing_id = ANY($3::uuid[])
+                )
+                RETURNING chain_id
+                """,
+                chain_id,
+                DECLINED_BECAUSE_TAKEN,
+                listing_ids,
+            )
+            logger.info(f"Chain {chain_id} fully accepted; declined {len(declined)} other request(s)")
 
         return await _chain_detail(conn, chain_id)
 
@@ -391,7 +495,8 @@ async def _chain_detail(conn, chain_id: str) -> dict:
     """Assemble a chain + its legs into a serialisable dict."""
     chain = await conn.fetchrow(
         """
-        SELECT chain_id, status, conversation_id, created_at, updated_at, completed_at, cancelled_at, cancelled_by
+        SELECT chain_id, status, conversation_id, created_at, updated_at, completed_at, cancelled_at, cancelled_by,
+               cancel_reason
         FROM swap_chains WHERE chain_id = $1
         """,
         chain_id,
@@ -416,6 +521,10 @@ async def _chain_detail(conn, chain_id: str) -> dict:
         "completed_at": iso(chain["completed_at"]),
         "cancelled_at": iso(chain["cancelled_at"]),
         "cancelled_by": chain["cancelled_by"],
+        # why it was cancelled, for example "The item went to someone else"
+        "cancel_reason": chain["cancel_reason"],
+        # a gift: one item handed over, nothing back
+        "is_gift": len(legs) == 1,
         "legs": [
             {
                 "leg_id": str(leg["leg_id"]),

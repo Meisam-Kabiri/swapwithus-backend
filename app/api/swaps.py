@@ -5,6 +5,7 @@ A direct 2-person swap is just a chain with 2 legs, so every endpoint here drive
 the same engine in app/services/swap_chain_service.py:
 
   - POST /swaps                     direct request: I offer my listing for yours
+                                    (or, without mine, ask for a free item: 1 leg)
                                     (creates a 2-leg chain; my leg is pre-accepted)
   - GET  /swaps                     my chains (optionally ?status=)
   - GET  /swaps/{chain_id}          one chain's detail
@@ -37,6 +38,8 @@ router = APIRouter(prefix="/swaps", tags=["swaps"])
 
 def _raise_http(e: Exception) -> None:
     """Map service-layer errors to HTTP responses."""
+    if isinstance(e, svc.RequestLimitReached):
+        raise HTTPException(status_code=429, detail=str(e))
     if isinstance(e, PermissionError):
         raise HTTPException(status_code=403, detail=str(e))
     if isinstance(e, LookupError):
@@ -60,6 +63,14 @@ async def create_swap(
     """
     try:
         async with get_pool_from_request(request).acquire() as conn:
+            # Asking for a free item: nothing offered back (a 1-leg chain)
+            if swap.is_free_request:
+                chain = await svc.request_free_item(
+                    conn, my_uid, swap.their_listing_id, swap.their_listing_category,
+                    conversation_id=swap.conversation_id,
+                )
+                return JSONResponse(status_code=201, content=chain)
+
             # Resolve both owners from the listings themselves.
             my_listing_owner = await svc.get_listing_owner(
                 conn, swap.my_listing_category, swap.my_listing_id
@@ -92,7 +103,7 @@ async def create_swap(
 
     except HTTPException:
         raise
-    except (ValueError, PermissionError, LookupError) as e:
+    except (ValueError, PermissionError, LookupError, svc.RequestLimitReached) as e:
         _raise_http(e)
     except Exception as e:
         logger.error(f"Error creating swap: {type(e).__name__}: {e}", exc_info=True)
