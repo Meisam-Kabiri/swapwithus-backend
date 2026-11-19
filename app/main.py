@@ -1,5 +1,4 @@
 import logging
-import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -18,6 +17,7 @@ from app.api.swaps import router as swaps_router
 from app.api.users import router as users_router
 from app.api.wishlists import router as wishlists_router
 from app.database.connection import create_asyncpg_pool
+from app.logging_config import RequestContextMiddleware, setup_logging
 from app.middleware.rate_limit import custom_rate_limit_handler, limiter
 
 # TODO: Use background tasks for image deletion/upload
@@ -25,7 +25,7 @@ from app.middleware.rate_limit import custom_rate_limit_handler, limiter
 # TODO: modify __init__.py for packages to make them more effective
 # TODO: Add testing for all endpoints
 
-logging.basicConfig(stream=sys.stdout, level=logging.INFO)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -62,6 +62,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Added last, so it runs first and every log line in the request gets its context
+app.add_middleware(RequestContextMiddleware)
 
 
 app.state.limiter = limiter

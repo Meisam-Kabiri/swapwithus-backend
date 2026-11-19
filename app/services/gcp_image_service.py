@@ -10,7 +10,6 @@ from fastapi import UploadFile
 from google.cloud import storage  # type: ignore
 from google.cloud.exceptions import GoogleCloudError
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Shared executor for ALL blocking GCS work. One pool per process.

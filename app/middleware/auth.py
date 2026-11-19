@@ -6,6 +6,8 @@ from fastapi import HTTPException, Request
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
 
+from app.logging_config import set_log_user
+
 # Initialize Firebase Admin (only once)
 if not firebase_admin._apps:
     # Try mounted secret (Cloud Run), then local file
@@ -40,10 +42,13 @@ def _decode_firebase_token(request: Request) -> dict:
     token = auth_header.split("Bearer ")[1]
 
     try:
-        return firebase_auth.verify_id_token(token)
+        decoded_token = firebase_auth.verify_id_token(token)
     except Exception:
         # Don't expose Firebase error details to user
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    set_log_user(decoded_token["uid"])
+    return decoded_token
 
 
 def extract_firebase_user_uid(request: Request) -> str:

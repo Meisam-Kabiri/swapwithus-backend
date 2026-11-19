@@ -24,4 +24,5 @@ ENV PORT=8080
 EXPOSE 8080
 
 # Run the application using absolute import path
-CMD uvicorn app.main:app --host 0.0.0.0 --port $PORT
+# --no-access-log: Cloud Run already logs every request, so Uvicorn's copy is a duplicate
+CMD uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
