@@ -34,6 +34,8 @@ def create_books_table_sql():
       country VARCHAR(100) NOT NULL,
       city VARCHAR(100) NOT NULL,
       exchange_method VARCHAR(30) NOT NULL,
+      -- What the owner wants back (not homes: homes can't be free)
+      offer_type VARCHAR(20) NOT NULL DEFAULT 'swap' CHECK (offer_type IN ('swap', 'free', 'swap_or_free')),
       exchange_mode VARCHAR(30) NOT NULL,
 
       -- Step 3: Location

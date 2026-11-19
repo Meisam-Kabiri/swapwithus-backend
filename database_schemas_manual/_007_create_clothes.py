@@ -26,6 +26,8 @@ def create_clothes_table_sql():
 
       -- Exchange Details
       exchange_method VARCHAR(30) NOT NULL CHECK (exchange_method IN ('pickup_only', 'shipping_possible', 'both')),
+      -- What the owner wants back (not homes: homes can't be free)
+      offer_type VARCHAR(20) NOT NULL DEFAULT 'swap' CHECK (offer_type IN ('swap', 'free', 'swap_or_free')),
 
       -- Optional Details
       gender VARCHAR(20) CHECK (gender IN ('women', 'men', 'unisex', 'kids')),

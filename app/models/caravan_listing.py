@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.constants import OfferType
 from app.models.image import ImageMetadataItem
 from app.models.utils import make_partial, snake_to_camel
 
@@ -29,6 +30,8 @@ class CaravanListingCreate(BaseModel):
 
     # Exchange Details (Required)
     exchange_method: Literal["pickup_only", "delivery_possible", "both"]
+    # What the owner wants in return (swap, free, or either). Not sent = "swap" (database default)
+    offer_type: OfferType | None = None
 
     # Vehicle-type specific requirements
     tow_requirement: Annotated[str, Field(max_length=100)] | None = None  # For caravan

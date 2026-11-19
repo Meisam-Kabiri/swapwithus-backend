@@ -1,7 +1,7 @@
 """
 Aggregate listings API endpoint.
 
-Returns all user's listings across all categories (homes, books, clothes, caravans).
+Returns all user's listings across all categories (homes, books, clothes, caravans, others).
 """
 
 import asyncio
@@ -11,6 +11,7 @@ import uuid
 from typing import List
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel, ValidationError
 
 from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES
 from app.database.connection import get_pool_from_request
@@ -18,13 +19,8 @@ from app.database.query_builder import QueryBuilder
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
                                  get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
-from app.models.book_listing import BookListingCreate, BookListingResponse, BookListingUpdate
-from app.models.caravan_listing import (CaravanListingCreate, CaravanListingResponse,
-                                        CaravanListingUpdate)
-from app.models.clothing_listing import (ClothingListingCreate, ClothingListingResponse,
-                                         ClothingListingUpdate)
-from app.models.home_listing import HomeListingCreate, HomeListingResponse, HomeListingUpdate
 from app.models.image import ImageMetadataCollection
+from app.models.listing_registry import LISTING_MODELS
 from app.services.gcp_image_service import (delete_all_images_from_storage,
                                             delete_image_from_storage, upload_photo_to_storage)
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
@@ -35,6 +31,20 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 router = APIRouter(prefix="/listings", tags=["listings"])
+
+
+def _parse_listing(model: type[BaseModel], listing_json: str) -> BaseModel:
+    """
+    Validate the listing form field. Invalid input is the user's mistake, so 422 with the field
+    errors, not a 500. The submitted values themselves aren't echoed back or logged.
+    """
+    try:
+        return model.model_validate_json(listing_json)
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=e.errors(include_url=False, include_context=False, include_input=False),
+        )
 
 
 @router.get("/me")
@@ -66,43 +76,22 @@ async def get_my_all_listings(
             return await conn.fetch(query, uid)
 
     try:
-        # Fetch all categories in parallel (4 connections from pool)
-        homes, books, clothes, caravans = await asyncio.gather(
-            fetch_category("homes"),
-            fetch_category("books"),
-            fetch_category("clothes"),
-            fetch_category("caravans"),
+        # Fetch all categories in parallel (one connection per category from the pool)
+        rows_per_category = await asyncio.gather(
+            *(fetch_category(category) for category in LISTING_CATEGORIES)
         )
 
-        def process_rows(rows, category=None):
-            """Convert database rows to dicts and parse JSON images."""
-            listings = []
-            listing_camelcase = None
-            for row in rows:
-                listing = dict(row)
-                # Parse JSON images array if it's a string
-                if category == "homes" and isinstance(listing.get("images"), str):
-                    listing_model = HomeListingResponse.model_validate(listing)
-                elif category == "books" and isinstance(listing.get("images"), str):
-                    listing_model = BookListingResponse.model_validate(listing)
-                elif category == "clothes" and isinstance(listing.get("images"), str):
-                    listing_model = ClothingListingResponse.model_validate(listing)
-                elif category == "caravans" and isinstance(listing.get("images"), str):
-                    listing_model = CaravanListingResponse.model_validate(listing)
-
-                if listing_model:
-                    listing_camelcase = listing_model.model_dump(by_alias=True)
-                listings.append(listing_camelcase)
-            return listings
+        def process_rows(rows, category):
+            """Convert database rows to camelCase dicts (the response model parses the images JSON)."""
+            response_model = LISTING_MODELS[category].response
+            return [response_model.model_validate(dict(row)).model_dump(by_alias=True) for row in rows]
 
         # Process and return grouped by category
         result = {
-            "homes": process_rows(homes, category="homes"),
-            "books": process_rows(books, category="books"),
-            "clothes": process_rows(clothes, category="clothes"),
-            "caravans": process_rows(caravans, category="caravans"),
-            "total": len(homes) + len(books) + len(clothes) + len(caravans),
+            category: process_rows(rows, category)
+            for category, rows in zip(LISTING_CATEGORIES, rows_per_category)
         }
+        result["total"] = sum(len(rows) for rows in rows_per_category)
 
         logger.info(f"Fetched {result['total']} listings for user {uid}")
         return result
@@ -145,18 +134,8 @@ async def create_listing(
     uploaded_urls = []
     try:
         # Parse and validate input
-        if category.lower() == "homes":
-            listing_data = HomeListingCreate.model_validate_json(listing)
-            listing_data_dict = listing_data.model_dump(exclude_none=True, exclude_unset=True)
-        elif category.lower() == "books":
-            listing_data = BookListingCreate.model_validate_json(listing)
-            listing_data_dict = listing_data.model_dump(exclude_none=True, exclude_unset=True)
-        elif category.lower() == "clothes":
-            listing_data = ClothingListingCreate.model_validate_json(listing)
-            listing_data_dict = listing_data.model_dump(exclude_none=True, exclude_unset=True)
-        elif category.lower() == "caravans":
-            listing_data = CaravanListingCreate.model_validate_json(listing)
-            listing_data_dict = listing_data.model_dump(exclude_none=True, exclude_unset=True)
+        listing_data = _parse_listing(LISTING_MODELS[category].create, listing)
+        listing_data_dict = listing_data.model_dump(exclude_none=True, exclude_unset=True)
 
         # The owner is whoever the login token says
         listing_data_dict["owner_firebase_uid"] = user_uid
@@ -425,14 +404,7 @@ async def get_listing_detail(
                 raise HTTPException(404, "Listing not found")
             # convert the images JSON string to list
             listing_dict = dict(listing)
-            if category == "homes":
-                listing = HomeListingResponse.model_validate(listing_dict)
-            elif category == "books":
-                listing = BookListingResponse.model_validate(listing_dict)
-            elif category == "clothes":
-                listing = ClothingListingResponse.model_validate(listing_dict)
-            elif category == "caravans":
-                listing = CaravanListingResponse.model_validate(listing_dict)
+            listing = LISTING_MODELS[category].response.model_validate(listing_dict)
 
             show_exact_location = category == "homes" and await can_view_exact_location(
                 conn, viewer_uid, listing_id, listing_dict["owner_firebase_uid"]
@@ -548,18 +520,8 @@ async def update_home_listing(
     uploaded_urls = []
 
     # Parse form data
-    if category.lower() == "homes":
-        listing_data = HomeListingUpdate.model_validate_json(listing)
-        listing_data_dict = listing_data.model_dump(exclude_none=True)
-    elif category.lower() == "books":
-        listing_data = BookListingUpdate.model_validate_json(listing)
-        listing_data_dict = listing_data.model_dump(exclude_none=True)
-    elif category.lower() == "clothes":
-        listing_data = ClothingListingUpdate.model_validate_json(listing)
-        listing_data_dict = listing_data.model_dump(exclude_none=True)
-    elif category.lower() == "caravans":
-        listing_data = CaravanListingUpdate.model_validate_json(listing)
-        listing_data_dict = listing_data.model_dump(exclude_none=True)
+    listing_data = _parse_listing(LISTING_MODELS[category].update, listing)
+    listing_data_dict = listing_data.model_dump(exclude_none=True)
 
     # An update can't change which listing it is
     listing_data_dict.pop("listing_id", None)

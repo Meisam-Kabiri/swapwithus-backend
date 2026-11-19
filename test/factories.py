@@ -12,6 +12,7 @@ from app.models.book_listing import BookListingCreate, BookListingResponse
 from app.models.caravan_listing import CaravanListingCreate, CaravanListingResponse
 from app.models.clothing_listing import ClothingListingCreate, ClothingListingResponse
 from app.models.home_listing import HomeListingCreate, HomeListingResponse
+from app.models.other_listing import OtherListingCreate, OtherListingResponse
 from app.models.image import ImageMetadataCollection, ImageMetadataItem
 from app.models.message import CreateConversationRequest, SendMessageRequest, ConversationStatusUpdate
 from app.models.swap import SwapCreate, SwapUpdate
@@ -134,6 +135,20 @@ class ClothingListingResponseFactory(ModelFactory[ClothingListingResponse]):
     """Factory for generating fake ClothingListingResponse data"""
 
     __model__ = ClothingListingResponse
+    __check_model__ = False  # Suppress deprecation warning
+
+
+class OtherListingCreateFactory(ModelFactory[OtherListingCreate]):
+    """Factory for generating fake OtherListingCreate data"""
+
+    __model__ = OtherListingCreate
+    __check_model__ = False
+
+
+class OtherListingResponseFactory(ModelFactory[OtherListingResponse]):
+    """Factory for generating fake OtherListingResponse data"""
+
+    __model__ = OtherListingResponse
     __check_model__ = False  # Suppress deprecation warning
 
 
@@ -303,6 +318,11 @@ async def add_user(
     return uid
 
 
+def _without_nones(data: dict) -> dict:
+    """Leave out empty values so the database default applies (like the real create endpoint does)."""
+    return {key: value for key, value in data.items() if value is not None}
+
+
 async def add_listing(
     pool,
     owner_uid: str,
@@ -347,7 +367,9 @@ async def add_listing(
         )
 
     elif category == "books":
-        data = BookListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        data = _without_nones(
+            BookListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        )
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(
@@ -356,7 +378,9 @@ async def add_listing(
         )
 
     elif category == "caravans":
-        data = CaravanListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        data = _without_nones(
+            CaravanListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        )
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(
@@ -365,7 +389,9 @@ async def add_listing(
         )
 
     elif category == "clothes":
-        data = ClothingListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        data = _without_nones(
+            ClothingListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        )
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(
@@ -373,8 +399,19 @@ async def add_listing(
             listing_id, owner_uid, *data.values()
         )
 
+    elif category == "others":
+        data = _without_nones(
+            OtherListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
+        )
+        cols = ", ".join(data.keys())
+        placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
+        await pool.execute(
+            f"INSERT INTO others (listing_id, owner_firebase_uid, {cols}) VALUES ({placeholders})",
+            listing_id, owner_uid, *data.values()
+        )
+
     else:
-        raise ValueError(f"Unknown category: {category}. Must be: homes, books, caravans, or clothes")
+        raise ValueError(f"Unknown category: {category}. Must be: homes, books, caravans, clothes or others")
 
     # Create images and upload to GCP test_images folder
     if num_images > 0:

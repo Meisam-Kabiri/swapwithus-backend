@@ -24,6 +24,8 @@ def create_caravans_table_sql():
 
       -- Exchange Details
       exchange_method VARCHAR(30) NOT NULL CHECK (exchange_method IN ('pickup_only', 'delivery_possible', 'both')),
+      -- What the owner wants back (not homes: homes can't be free)
+      offer_type VARCHAR(20) NOT NULL DEFAULT 'swap' CHECK (offer_type IN ('swap', 'free', 'swap_or_free')),
 
       -- Vehicle-specific
       tow_requirement VARCHAR(100),

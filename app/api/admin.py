@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import asyncpg  # type: ignore
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.constants import LISTING_CATEGORIES
 from app.database.connection import get_db_conn
 from app.middleware.admin import verify_admin
 from app.middleware.rate_limit import limiter
@@ -18,6 +19,34 @@ from app.models.admin import (
   UserManagement,
 )
 from app.models.report import ReportResolve, ReportWithDetails
+
+# Listing tables that have a status column (the others count every listing as active)
+_CATEGORIES_WITH_STATUS = {"homes", "caravans", "others"}
+
+
+def _daily_listing_counts_sql() -> str:
+  """New listings per day and category since $1, built from LISTING_CATEGORIES."""
+  return " UNION ALL ".join(
+    f"SELECT DATE(created_at) as date, '{category}' as category, COUNT(*) as count "
+    f"FROM {category} WHERE created_at >= $1 GROUP BY DATE(created_at)"
+    for category in LISTING_CATEGORIES
+  )
+
+
+def _listing_counts_sql() -> str:
+  """Total and active listings per category, built from LISTING_CATEGORIES."""
+  parts = []
+  for category in LISTING_CATEGORIES:
+    active = (
+      "COUNT(*) FILTER (WHERE status = 'published')"
+      if category in _CATEGORIES_WITH_STATUS else "COUNT(*)"
+    )
+    parts.append(
+      f"SELECT '{category}' as category, COUNT(*) as total_listings, "
+      f"{active} as active_listings FROM {category}"
+    )
+  return " UNION ALL ".join(parts)
+
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(verify_admin)])
 
@@ -899,32 +928,16 @@ async def get_growth_analytics(
 
   # Daily listings (aggregate across all listing types)
   listing_activity = await conn.fetch(
-    """
+    f"""
     SELECT
       date,
       category,
       SUM(count) as count
-    FROM (
-      SELECT DATE(created_at) as date, 'homes' as category, COUNT(*) as count
-      FROM homes WHERE created_at >= $1
-      GROUP BY DATE(created_at)
-      UNION ALL
-      SELECT DATE(created_at) as date, 'books' as category, COUNT(*) as count
-      FROM books WHERE created_at >= $1
-      GROUP BY DATE(created_at)
-      UNION ALL
-      SELECT DATE(created_at) as date, 'caravans' as category, COUNT(*) as count
-      FROM caravans WHERE created_at >= $1
-      GROUP BY DATE(created_at)
-      UNION ALL
-      SELECT DATE(created_at) as date, 'clothes' as category, COUNT(*) as count
-      FROM clothes WHERE created_at >= $1
-      GROUP BY DATE(created_at)
-    ) combined
+    FROM ({_daily_listing_counts_sql()}) combined
     GROUP BY date, category
     ORDER BY date
     """,
-    start_date, start_date, start_date, start_date
+    start_date,  # the query uses $1 only (it was passed 4 times, which asyncpg refuses)
   )
 
   return {
@@ -949,7 +962,7 @@ async def get_category_analytics(
   """
   # Get listing counts by category
   category_stats = await conn.fetch(
-    """
+    f"""
     SELECT
       category,
       total_listings,
@@ -961,27 +974,7 @@ async def get_category_analytics(
         THEN ROUND(100.0 * COALESCE(completed_swaps, 0) / total_swaps, 2)
         ELSE 0
       END as success_rate
-    FROM (
-      SELECT 'homes' as category,
-             COUNT(*) as total_listings,
-             COUNT(*) FILTER (WHERE status = 'published') as active_listings
-      FROM homes
-      UNION ALL
-      SELECT 'books' as category,
-             COUNT(*) as total_listings,
-             COUNT(*) as active_listings
-      FROM books
-      UNION ALL
-      SELECT 'caravans' as category,
-             COUNT(*) as total_listings,
-             COUNT(*) FILTER (WHERE status = 'published') as active_listings
-      FROM caravans
-      UNION ALL
-      SELECT 'clothes' as category,
-             COUNT(*) as total_listings,
-             COUNT(*) as active_listings
-      FROM clothes
-    ) listing_counts
+    FROM ({_listing_counts_sql()}) listing_counts
     LEFT JOIN (
       SELECT
         category,

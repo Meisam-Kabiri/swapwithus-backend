@@ -170,68 +170,27 @@ async def get_user_data(
 async def get_user_listings(uid: str, request: Request):
     """
     Get all public listings for a specific user
-    Returns listings from all categories (homes, books, clothes, caravans)
+    Returns listings from all categories (LISTING_CATEGORIES)
     """
     try:
         async with get_pool_from_request(request).acquire() as conn:
-            # Get listings from all category tables
+            # Get listings from all category tables. Only public columns: never the address
             all_listings = []
-
-            # Homes
-            homes_query = """
-                SELECT listing_id, 'homes' as category, title, city, country, created_at,
-                       (SELECT cdn_url FROM images WHERE listing_id = h.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
-                FROM homes h
-                WHERE owner_firebase_uid = $1
-                ORDER BY created_at DESC
-            """
-            homes_rows = await conn.fetch(homes_query, uid)
-            for row in homes_rows:
-                listing_dict = dict(row)
-                listing_dict["listingId"] = str(listing_dict.pop("listing_id"))
-                all_listings.append(listing_dict)
-
-            # Books
-            books_query = """
-                SELECT listing_id, 'books' as category, title, city, country, created_at,
-                       (SELECT cdn_url FROM images WHERE listing_id = b.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
-                FROM books b
-                WHERE owner_firebase_uid = $1
-                ORDER BY created_at DESC
-            """
-            books_rows = await conn.fetch(books_query, uid)
-            for row in books_rows:
-                listing_dict = dict(row)
-                listing_dict["listingId"] = str(listing_dict.pop("listing_id"))
-                all_listings.append(listing_dict)
-
-            # Clothes
-            clothes_query = """
-                SELECT listing_id, 'clothes' as category, title, city, country, created_at,
-                       (SELECT cdn_url FROM images WHERE listing_id = c.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
-                FROM clothes c
-                WHERE owner_firebase_uid = $1
-                ORDER BY created_at DESC
-            """
-            clothes_rows = await conn.fetch(clothes_query, uid)
-            for row in clothes_rows:
-                listing_dict = dict(row)
-                listing_dict["listingId"] = str(listing_dict.pop("listing_id"))
-                all_listings.append(listing_dict)
-
-            # Caravans
-            caravans_query = """
-                SELECT listing_id, 'caravans' as category, title, city, country, created_at,
-                       (SELECT cdn_url FROM images WHERE listing_id = cv.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
-                FROM caravans cv
-                WHERE owner_firebase_uid = $1
-                ORDER BY created_at DESC
-            """
-            caravans_rows = await conn.fetch(caravans_query, uid)
-            for row in caravans_rows:
-                listing_dict = dict(row)
-                listing_dict["listingId"] = str(listing_dict.pop("listing_id"))
-                all_listings.append(listing_dict)
+            for category in LISTING_CATEGORIES:
+                rows = await conn.fetch(
+                    f"""
+                    SELECT listing_id, '{category}' as category, title, city, country, created_at,
+                           (SELECT cdn_url FROM images WHERE listing_id = l.listing_id AND is_hero = TRUE LIMIT 1) as hero_image_url
+                    FROM {category} l
+                    WHERE owner_firebase_uid = $1
+                    ORDER BY created_at DESC
+                    """,
+                    uid,
+                )
+                for row in rows:
+                    listing_dict = dict(row)
+                    listing_dict["listingId"] = str(listing_dict.pop("listing_id"))
+                    all_listings.append(listing_dict)
 
             # Sort all listings by created_at desc
             all_listings.sort(key=lambda x: x["created_at"], reverse=True)

@@ -30,7 +30,7 @@ def get_client_country(request: Request) -> str | None:
 @alru_cache(maxsize=5, ttl=9 * 3600)
 async def browse_homes(
     request: Request,
-    category: str | None = Query(None),  # "homes", "books", "clothes", "caravans", or None for all
+    category: str | None = Query(None),  # one of LISTING_CATEGORIES, or None for all
     user_city: str | None = Query(None, description="User's city for location sorting"),
     user_country: str | None = Query(None, description="User's country for location sorting"),
     page: int = Query(1, ge=1, description="Page number (starts at 1)"),
@@ -66,17 +66,9 @@ async def browse_homes(
         )
 
         async with get_pool_from_request(request).acquire() as conn:
-            from app.models.book_listing import BookListingResponse
-            from app.models.caravan_listing import CaravanListingResponse
-            from app.models.clothing_listing import ClothingListingResponse
-            from app.models.home_listing import HomeListingResponse
+            from app.models.listing_registry import LISTING_MODELS
 
-            MODEL_MAP = {
-                "homes": HomeListingResponse,
-                "books": BookListingResponse,
-                "clothes": ClothingListingResponse,
-                "caravans": CaravanListingResponse,
-            }
+            MODEL_MAP = {category: models.response for category, models in LISTING_MODELS.items()}
 
             if selected_category == "all":
                 # Combine all listing categories dynamically with uniform columns
@@ -147,7 +139,7 @@ async def browse_homes(
                     if isinstance(full_dict.get("images"), str):
                         full_dict["images"] = json.loads(full_dict["images"])
 
-                    model_cls = MODEL_MAP.get(cat_name, HomeListingResponse)
+                    model_cls = MODEL_MAP[cat_name]
                     validated_obj = model_cls.model_validate(full_dict)
                     obj_dict = validated_obj.model_dump(by_alias=True, exclude=PRIVATE_LISTING_FIELDS)
                     obj_dict["category"] = cat_name
@@ -190,7 +182,7 @@ async def browse_homes(
 
                 import json
 
-                model_cls = MODEL_MAP.get(selected_category, HomeListingResponse)
+                model_cls = MODEL_MAP[selected_category]
                 listings = []
                 for lst in fetched_listings:
                     row_dict = dict(lst)

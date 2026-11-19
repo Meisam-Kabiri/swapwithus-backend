@@ -11,7 +11,7 @@ def create_favorites_table_sql():
   owner_firebase_uid  VARCHAR(100) NOT NULL REFERENCES users(owner_firebase_uid)  ON DELETE CASCADE,
   -- No foreign key: listings live in four tables. The backend checks the listing exists.
   listing_id  UUID NOT NULL,
-  category    VARCHAR(20) NOT NULL CHECK (category IN ('homes', 'books', 'caravans', 'clothes')),
+  category    VARCHAR(20) NOT NULL CHECK (category IN ('homes', 'books', 'clothes', 'caravans', 'others')),
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_firebase_uid, listing_id)
 );
