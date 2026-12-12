@@ -414,10 +414,11 @@ async def get_listing_detail(
                 raise HTTPException(404, "Listing not found")
             # convert the images JSON string to list
             listing_dict = dict(listing)
-            # Listings of banned users, and listings removed by an admin, are only visible to their owner
+            # Paused listings, listings removed by an admin, and listings of banned users are
+            # only visible to their owner (an old link must not reveal them either)
             owner_uid = listing_dict["owner_firebase_uid"]
             if viewer_uid != owner_uid and (
-                listing_dict.get("status") == "removed" or await is_banned(conn, owner_uid)
+                listing_dict.get("status") in ("paused", "removed") or await is_banned(conn, owner_uid)
             ):
                 raise HTTPException(404, "Listing not found")
             listing = LISTING_MODELS[category].response.model_validate(listing_dict)
