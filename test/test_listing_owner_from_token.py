@@ -41,7 +41,7 @@ async def create_home(logged_in_as, claimed_owner, email=None):
             response = await client.post(
                 "/api/listings",
                 data={"listing": json.dumps(body)},
-                files=[("images", ("a.jpg", io.BytesIO(b"x"), "image/jpeg"))],
+                files=[("images", ("a.jpg", io.BytesIO(b"\xff\xd8\xffx"), "image/jpeg"))],
             )
     assert response.status_code == 200, response.text
     return response.json()["id"]

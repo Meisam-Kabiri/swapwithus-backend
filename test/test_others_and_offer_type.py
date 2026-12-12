@@ -72,7 +72,7 @@ async def create(owner, body):
             response = await c.post(
                 "/api/listings",
                 data={"listing": json.dumps(payload)},
-                files=[("images", ("a.jpg", io.BytesIO(b"x"), "image/jpeg"))],
+                files=[("images", ("a.jpg", io.BytesIO(b"\xff\xd8\xffx"), "image/jpeg"))],
             )
     return response, upload
 
