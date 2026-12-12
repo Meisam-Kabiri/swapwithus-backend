@@ -36,6 +36,10 @@ OWNER_LOCKED_STATUSES = (*HISTORY_STATUSES, "removed")
 # Swaps of these are a stay or a trip: the listing stays published after the swap
 TEMPORARY_SWAP_CATEGORIES = ("homes", "caravans")
 
+# Categories the search box covers. Homes are not part of the first version, so they have
+# no search columns (see migration e1f2a3b4c5d6).
+SEARCH_CATEGORIES = ("books", "clothes", "caravans", "others")
+
 ACCOUNT_HAS_NO_EMAIL = (
     "Your login didn't share an email address. Please sign up with one, or allow access to it."
 )

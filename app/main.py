@@ -13,6 +13,7 @@ from app.api.listings import router as listings_router
 from app.api.messaging import router as messaging_router
 from app.api.reports import router as reports_router
 from app.api.reviews import router as reviews_router
+from app.api.search import router as search_router
 from app.api.swaps import router as swaps_router
 from app.api.users import router as users_router
 from app.api.wishlists import router as wishlists_router
@@ -75,6 +76,7 @@ app.include_router(listings_router, prefix="/api")
 app.include_router(users_router, prefix="/api")
 app.include_router(favorites_router, prefix="/api")
 app.include_router(browse_router, prefix="/api")
+app.include_router(search_router, prefix="/api")
 app.include_router(messaging_router, prefix="/api")
 app.include_router(swaps_router, prefix="/api")
 app.include_router(reviews_router, prefix="/api")
