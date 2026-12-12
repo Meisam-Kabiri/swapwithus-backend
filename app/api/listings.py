@@ -35,6 +35,28 @@ logger.setLevel(logging.INFO)
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 
+# First bytes of every real JPEG and PNG file. The content type comes from the browser and
+# can say anything, so the file itself is checked too.
+IMAGE_SIGNATURES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def _check_image(image: UploadFile) -> None:
+    """Refuse anything that isn't a real JPEG or PNG under 5 MB."""
+    signature = IMAGE_SIGNATURES.get(image.content_type or "")
+    if signature is None:
+        raise HTTPException(400, "Only JPEG and PNG images are allowed")
+
+    image.file.seek(0)
+    if image.file.read(len(signature)) != signature:
+        raise HTTPException(400, "Only JPEG and PNG images are allowed")
+
+    image.file.seek(0, 2)  # Move to end of file to get size
+    size = image.file.tell()
+    image.file.seek(0)  # Reset to start for future reads
+    if size > MAX_IMAGE_BYTES:
+        raise HTTPException(400, "Each image must be less than 5MB")
+
 
 def _parse_listing(model: type[BaseModel], listing_json: str) -> BaseModel:
     """
@@ -155,14 +177,7 @@ async def create_listing(
             raise HTTPException(400, "Image count doesn't match metadata count")
 
         for image in images:
-            if image.content_type not in ["image/jpeg", "image/png"]:
-                raise HTTPException(400, "Only JPEG and PNG images are allowed")
-
-            image.file.seek(0, 2)  # Move to end of file to get size
-            size = image.file.tell()
-            image.file.seek(0)  # Reset to start for future reads
-            if size > 5 * 1024 * 1024:  # 5MB limit
-                raise HTTPException(400, "Each image must be less than 5MB")
+            _check_image(image)
 
         generated_listing_id = str(uuid.uuid4())
         listing_data_dict["listing_id"] = generated_listing_id
@@ -577,7 +592,12 @@ async def update_home_listing(
     images_metadata = metadata_collection_dict["images_metadata"]
     deleted_urls = metadata_collection_dict.get("deleted_public_urls", [])
 
-    # Validate image count
+    # Validate image count. Files line up with imagesMetadata one to one (existing photos get a
+    # placeholder file), so a new photo needs a file at its own position.
+    has_new_images = any(m.get("public_url", "") == "" for m in images_metadata)
+    if has_new_images and len(images) != len(images_metadata):
+        raise HTTPException(400, "Image count doesn't match metadata count")
+
     new_images_with_metadata = [
         (image_metadata_dic, images[idx])
         for idx, image_metadata_dic in enumerate(images_metadata)
@@ -597,16 +617,8 @@ async def update_home_listing(
     if len(images) > 20:
         raise HTTPException(400, "Maximum 20 new images allowed")
 
-    for item in new_images_with_metadata:
-        image = item[1]
-        if image.content_type not in ["image/jpeg", "image/png"]:
-            raise HTTPException(400, "Only JPEG and PNG images are allowed")
-
-        image.file.seek(0, 2)  # Move to end of file to get size
-        size = image.file.tell()
-        image.file.seek(0)  # Reset to start for future reads
-        if size > 5 * 1024 * 1024:  # 5MB limit
-            raise HTTPException(400, "Each image must be less than 5MB")
+    for _, image in new_images_with_metadata:
+        _check_image(image)
 
     logger.info(
         f"Updating listing {listing_id}: {new_images_count} new images, {len(deleted_urls)} to delete"

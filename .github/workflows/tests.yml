@@ -81,5 +81,6 @@ jobs:
           test/test_image_storage_client.py
           test/test_cdn_url.py
           test/test_api_browse.py
-          test/test_search.py
+          test/test_search.py \
+          test/test_upload_checks_real_images.py
           test/test_create_tables.py
