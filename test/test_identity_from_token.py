@@ -76,7 +76,7 @@ async def post_first_listing(extra_body):
             return await c.post(
                 "/api/listings",
                 data={"listing": json.dumps(body)},
-                files=[("images", ("a.jpg", io.BytesIO(b"x"), "image/jpeg"))],
+                files=[("images", ("a.jpg", io.BytesIO(b"\xff\xd8\xffx"), "image/jpeg"))],
             )
 
 

@@ -370,7 +370,7 @@ async def test_new_listing_saves_owner_details_on_users_only(create_db_pool, cat
             response = await client.post(
                 "/api/listings",
                 data={"listing": json.dumps(listing)},
-                files=[("images", ("a.jpg", io.BytesIO(b"x"), "image/jpeg"))],
+                files=[("images", ("a.jpg", io.BytesIO(b"\xff\xd8\xffx"), "image/jpeg"))],
             )
     assert response.status_code == 200, response.text
 

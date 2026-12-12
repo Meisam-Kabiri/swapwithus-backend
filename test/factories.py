@@ -181,7 +181,7 @@ class FakeFileFactory(ModelFactory[FileClass]):
 
     # Override to generate realistic image file names and content
     filename = Use(lambda: f"test_image_{fake.random_int(min=1, max=999)}.jpg")
-    content = Use(lambda: f"fake image content {fake.random_int(min=1, max=999)}".encode())
+    content = Use(lambda: b"\xff\xd8\xff" + f"fake image content {fake.random_int(min=1, max=999)}".encode())  # starts like a real JPEG
     content_type = Use(lambda: "image/jpeg")
 
 
