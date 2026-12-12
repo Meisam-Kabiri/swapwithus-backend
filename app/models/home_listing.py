@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any, Dict, List, Literal
 from uuid import UUID
 
@@ -104,6 +104,8 @@ class HomeListingResponse(HomeListingCreate):
     status: ListingStatus | None = None
     # The last completed swap this listing was part of
     swap_chain_id: UUID | None = None
+    # When the listing was created, so clients can sort across categories
+    created_at: datetime | None = None
     images: List[ImageMetadataItem] | None = Field(default_factory=list)
 
     @field_validator("images", mode="before")

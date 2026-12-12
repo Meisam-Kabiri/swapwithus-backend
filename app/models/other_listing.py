@@ -3,6 +3,7 @@
 (electronics, toys, tools, furniture, ...). Table: others.
 """
 import json
+from datetime import datetime
 from typing import Annotated, List, Literal
 from uuid import UUID
 
@@ -71,6 +72,8 @@ class OtherListingResponse(OtherListingCreate):
     status: ListingStatus | None = None
     # The last completed swap this listing was part of
     swap_chain_id: UUID | None = None
+    # When the listing was created, so clients can sort across categories
+    created_at: datetime | None = None
     images: List[ImageMetadataItem] | None = Field(default_factory=list)
 
     @field_validator("images", mode="before")
