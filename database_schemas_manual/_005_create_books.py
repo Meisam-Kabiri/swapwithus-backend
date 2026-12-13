@@ -34,8 +34,8 @@ def create_books_table_sql():
       publication_year INTEGER NULL,
 
       -- Step 2: Capacity & Layout
-      country VARCHAR(100) NOT NULL,
-      city VARCHAR(100) NOT NULL,
+      country VARCHAR(100) NOT NULL,  -- ISO code ("CH")
+      city VARCHAR(100) NOT NULL,  -- GeoNames spelling ("Zürich")
       exchange_method VARCHAR(30) NOT NULL,
       -- What the owner wants back (not homes: homes can't be free)
       offer_type VARCHAR(20) NOT NULL DEFAULT 'swap' CHECK (offer_type IN ('swap', 'free', 'swap_or_free')),

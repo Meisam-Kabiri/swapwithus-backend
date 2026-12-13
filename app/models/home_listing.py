@@ -52,8 +52,9 @@ class HomeListingCreate(BaseModel):
     surroundings_type: Annotated[str, Field(max_length=20)] | None = None
 
     # Step 3: Location (Required: country, city; Optional: rest)
-    country: Annotated[str, Field(max_length=20, min_length=2)]
-    city: Annotated[str, Field(max_length=50, min_length=2)]
+    # A code ("CH"). A name ("Switzerland") is still accepted for now and saved as its code
+    country: Annotated[str, Field(max_length=100, min_length=2)]
+    city: Annotated[str, Field(max_length=100, min_length=2)]
     street_address: Annotated[str, Field(max_length=100, min_length=2)] | None = None
     postal_code: Annotated[str, Field(max_length=20, min_length=2)] | None = None
     latitude: Annotated[float, Field(ge=-90, le=90)] | None = None

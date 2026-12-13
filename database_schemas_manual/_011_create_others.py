@@ -20,8 +20,8 @@ def create_others_table_sql():
         condition   VARCHAR(20)  NOT NULL CHECK (condition IN (
                       'new', 'like_new', 'very_good', 'good', 'used', 'for_parts')),
 
-        city             VARCHAR(100) NOT NULL,
-        country          VARCHAR(100) NOT NULL,
+        city             VARCHAR(100) NOT NULL,  -- GeoNames spelling ("Zürich")
+        country          VARCHAR(100) NOT NULL,  -- ISO code ("CH")
         exchange_method  VARCHAR(30)  NOT NULL CHECK (exchange_method IN (
                            'pickup_only', 'shipping_possible', 'both')),
         item_size        VARCHAR(20)  CHECK (item_size IN (

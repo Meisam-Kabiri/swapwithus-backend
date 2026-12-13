@@ -23,6 +23,7 @@ from app.middleware.rate_limit import limiter
 from app.models.image import ImageMetadataCollection
 from app.models.listing_registry import LISTING_MODELS
 from app.models.offer_rules import OFFER_RULE_COLUMNS, offer_rule_error
+from app.services.places import place_error
 from app.services.gcp_image_service import (delete_all_images_from_storage,
                                             delete_image_from_storage, upload_photo_to_storage)
 from app.services.moderation import is_banned
@@ -168,6 +169,12 @@ async def create_listing(
         )
         if offer_error:
             raise HTTPException(422, offer_error)
+
+        # A real city in that country, saved with its correct spelling and the country's code
+        code, city, place_problem = place_error(listing_data_dict.get("country"), listing_data_dict.get("city"))
+        if place_problem:
+            raise HTTPException(422, place_problem)
+        listing_data_dict["country"], listing_data_dict["city"] = code, city
 
         # The owner is whoever the login token says
         listing_data_dict["owner_firebase_uid"] = user_uid
@@ -561,10 +568,11 @@ async def update_home_listing(
 
     # Check if listing belongs to this user
     async with get_pool_from_request(request).acquire() as conn:
-        # Plus the stored values the offer rule needs: an update may send only some of them
+        # Plus the stored values the offer rule and the city check need: an update may send only
+        # some of them (a new city, but not the country)
         rule_columns = "".join(f", {column}" for column in OFFER_RULE_COLUMNS.get(category, ()))
         current = await conn.fetchrow(
-            f"SELECT owner_firebase_uid, status{rule_columns} FROM {category} WHERE listing_id = $1",
+            f"SELECT owner_firebase_uid, status, country, city{rule_columns} FROM {category} WHERE listing_id = $1",
             listing_id,
         )
 
@@ -595,6 +603,16 @@ async def update_home_listing(
         offer_error = offer_rule_error(category, combined.get("offer_type"), combined.get("exchange_mode"))
         if offer_error:
             raise HTTPException(422, offer_error)
+
+    # Checked only when the place changes, so an old listing can still be edited otherwise
+    if "country" in listing_data_dict or "city" in listing_data_dict:
+        code, city, place_problem = place_error(
+            listing_data_dict.get("country", current["country"]),
+            listing_data_dict.get("city", current["city"]),
+        )
+        if place_problem:
+            raise HTTPException(422, place_problem)
+        listing_data_dict["country"], listing_data_dict["city"] = code, city
 
     # Owners can pause and publish, but not bring back an item that already left in a swap.
     # A lent item comes back through POST /{category}/{listing_id}/returned instead.

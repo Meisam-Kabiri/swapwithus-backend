@@ -36,8 +36,8 @@ def create_homes_table_sql():
       surroundings_type VARCHAR(30) NULL,
 
       -- Step 3: Location
-      country VARCHAR(20) NOT NULL,
-      city VARCHAR(50) NOT NULL,
+      country VARCHAR(20) NOT NULL,  -- ISO code ("CH")
+      city VARCHAR(100) NOT NULL,  -- GeoNames spelling ("Zürich")
       street_address VARCHAR(100) NULL,
       postal_code VARCHAR(20) NULL,
       latitude DECIMAL(10, 8) NULL,
