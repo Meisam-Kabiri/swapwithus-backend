@@ -13,12 +13,13 @@ router = APIRouter()
 async def city_suggestions(
     request: Request,
     country: str = Query(..., description="Country code, e.g. CH"),
-    q: str = Query(..., min_length=1, max_length=100, description="What the user typed so far"),
+    q: str = Query("", max_length=100, description="What the user typed so far; empty = biggest cities"),
     limit: int = Query(10, ge=1, le=20),
 ):
     """Cities in the country that start with what was typed, biggest first.
 
     GET /api/places/cities?country=CH&q=zur -> {"cities": ["Zürich", ...]}
+    GET /api/places/cities?country=CH       -> the biggest cities, for when the box is opened
     """
     code = country_code(country)
     if code is None:
