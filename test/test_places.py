@@ -78,10 +78,20 @@ def test_country_code(typed, expected):
 
 def test_suggestions_start_with_the_biggest_city():
     assert suggest_cities("CH", "zur")[0] == "Zürich"
-    # Real names first (Wiener Neustadt), then other spellings: Vienna, through "Wien"
-    assert "Vienna" in suggest_cities("AT", "wie")
+    assert suggest_cities("AT", "wie")[0] == "Vienna"  # through "Wien", bigger than Wiener Neustadt
     assert len(suggest_cities("US", "san", limit=5)) == 5
 
+
+def test_a_big_city_under_another_spelling_beats_a_small_town():
+    # Munich matches through "München", Münchenbernsdorf (~3,000 people) through its own name
+    assert suggest_cities("DE", "munchen")[:2] == ["Munich", "Münchenbernsdorf"]
+    # Berlin's districts (other spelling "Berlin-Neukölln") before the village Berlstedt
+    assert suggest_cities("DE", "berl", limit=4) == ["Berlin", "Berlin Köpenick", "Neukölln", "Kreuzberg"]
+    # An odd other spelling of a far city doesn't push out real names
+    assert suggest_cities("US", "new", limit=5) == [
+        "New York City", "New South Memphis", "New Orleans", "Newark", "Newport News",
+    ]
+    assert suggest_cities("AT", "wien")[0] == "Vienna"  # exact match first
 
 
 def test_nothing_typed_gives_the_biggest_cities():

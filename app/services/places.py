@@ -67,8 +67,10 @@ def city_name(code: str, city: str) -> str | None:
 def suggest_cities(code: str, typed: str, limit: int = 10) -> list[str]:
     """Cities in a country starting with what was typed.
 
-    Real names first, then cities found through another spelling ("wie" -> Vienna, from Wien),
-    biggest first within each. Nothing typed: the country's biggest cities.
+    An exact match first, then biggest first. A city found through another spelling
+    ("munchen" -> Munich, from München) counts a tenth of its size, so a big city still beats
+    a small town ("Münchenbernsdorf"), but an odd spelling of a far city doesn't push out
+    real names. Nothing typed: the country's biggest cities.
     """
     typed = fold(typed)
     if not typed:
@@ -80,12 +82,13 @@ def suggest_cities(code: str, typed: str, limit: int = 10) -> list[str]:
         return [name for (name,) in rows]
     rows = _db().execute(
         # folded >= 'zur' AND folded < 'zur' + highest character = "starts with zur", using the index
-        "SELECT name, MAX(is_main) AS main, MAX(population) AS people FROM cities "
+        "SELECT name FROM cities "
         "WHERE country = ? AND folded >= ? AND folded < ? "
-        "GROUP BY name ORDER BY main DESC, people DESC LIMIT ?",
-        (code, typed, typed + "\U0010ffff", limit),
+        "GROUP BY name "
+        "ORDER BY MAX(folded = ?) DESC, MAX(population * (1 + 9 * is_main)) DESC LIMIT ?",
+        (code, typed, typed + "\U0010ffff", typed, limit),
     ).fetchall()
-    return [name for name, _main, _people in rows]
+    return [name for (name,) in rows]
 
 
 def place_error(country: str | None, city: str | None) -> tuple[str | None, str | None, str | None]:
