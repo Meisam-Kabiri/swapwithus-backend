@@ -99,6 +99,17 @@ class BookListingCreateFactory(ModelFactory[BookListingCreate]):
     __model__ = BookListingCreate
     __check_model__ = False  # Suppress deprecation warning
 
+    @classmethod
+    def build(cls, **kwargs):
+        """Never a random 'Pass it on' loan (books_pass_it_on_not_loan): a chosen value wins."""
+        book = super().build(**kwargs)
+        if book.offer_type == "free" and book.exchange_mode == "loan":
+            if "exchange_mode" in kwargs and "offer_type" not in kwargs:
+                book.offer_type = "swap_or_free"
+            elif "exchange_mode" not in kwargs:
+                book.exchange_mode = "permanent"
+        return book
+
 
 
 class BookListingResponseFactory(ModelFactory[BookListingResponse]):
@@ -113,6 +124,9 @@ class CaravanListingCreateFactory(ModelFactory[CaravanListingCreate]):
 
     __model__ = CaravanListingCreate
     __check_model__ = False
+
+    # A caravan is never 'Pass it on' (caravans_no_pass_it_on)
+    offer_type = Use(lambda: Faker().random_element(["swap", "swap_or_free"]))
 
 
 
@@ -372,12 +386,6 @@ async def add_listing(
         data = _without_nones(
             BookListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
         )
-        # 'Pass it on' can't be a loan (books_pass_it_on_not_loan): a chosen mode wins over the offer
-        if data.get("offer_type") == "free" and data.get("exchange_mode") == "loan":
-            if "exchange_mode" in kwargs:
-                data["offer_type"] = "swap_or_free"
-            else:
-                data["exchange_mode"] = "permanent"
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(
@@ -389,9 +397,6 @@ async def add_listing(
         data = _without_nones(
             CaravanListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
         )
-        # A caravan can't be 'Pass it on' (caravans_no_pass_it_on)
-        if data.get("offer_type") == "free":
-            data["offer_type"] = "swap_or_free"
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(
