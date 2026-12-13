@@ -60,6 +60,8 @@ async def update_my_user_data(
     """
     Update current user's own profile data
     UID is extracted from Firebase token, not from URL
+
+    All 7 fields must be sent (see UserUpdate); an empty field clears it.
     """
     query = """
         UPDATE users
@@ -74,21 +76,19 @@ async def update_my_user_data(
             updated_at = NOW()
         WHERE owner_firebase_uid = $8
     """
-
-    user_dict = user.model_dump(exclude_none=True)
-    logger.info(f"Updating user {uid} with fields: {list(user_dict.keys())}")
+    logger.info(f"Updating profile of user {uid}")
 
     try:
         async with get_pool_from_request(request).acquire() as conn:
             result = await conn.execute(
                 query,
-                user_dict.get("name"),
-                user_dict.get("phone_country_code"),
-                user_dict.get("phone_number"),
-                user_dict.get("linkedin_url"),
-                user_dict.get("instagram_id"),
-                user_dict.get("facebook_id"),
-                user_dict.get("profile_image"),
+                user.name,
+                user.phone_country_code,
+                user.phone_number,
+                user.linkedin_url,
+                user.instagram_id,
+                user.facebook_id,
+                user.profile_image,
                 uid,
             )
             if result == "UPDATE 0":
@@ -97,6 +97,8 @@ async def update_my_user_data(
             logger.info(f"Successfully updated user: {uid}")
             return JSONResponse(status_code=200, content={"message": "User updated successfully"})
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating user {uid}: {type(e).__name__}: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to update user. Please try again.")
