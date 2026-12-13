@@ -40,6 +40,8 @@ def create_books_table_sql():
       -- What the owner wants back (not homes: homes can't be free)
       offer_type VARCHAR(20) NOT NULL DEFAULT 'swap' CHECK (offer_type IN ('swap', 'free', 'swap_or_free')),
       exchange_mode VARCHAR(30) NOT NULL,
+      -- 'Pass it on' gives the book away, so it can't be a loan (a free loan is 'swap_or_free' + loan)
+      CONSTRAINT books_pass_it_on_not_loan CHECK (NOT (offer_type = 'free' AND exchange_mode = 'loan')),
 
       -- Step 3: Location
       genre_tags TEXT[] default '{}',

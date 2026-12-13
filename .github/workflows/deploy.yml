@@ -6,10 +6,12 @@
 #   git tag v1.0.0
 #   git push origin v1.0.0
 #
-# It runs the tests, then builds a Docker image named after the tag and deploys
-# it to Google Cloud Run. Pushing to main no longer deploys anything.
+# It runs the tests, then builds a Docker image named after the tag, migrates the
+# database and deploys it to Google Cloud Run. Pushing to main deploys nothing.
 #
-# Database migrations are NOT run here. Run scripts/alembic-prod.sh by hand.
+# Migrations run in the Cloud Run job swapwithus-migrate (terraform/cloud-run-migrate.tf),
+# with the new image, through the private Cloud SQL connection. If they fail, the
+# service is not deployed and keeps running the previous release.
 #
 # REQUIRED GITHUB REPOSITORY SECRETS (Go to Settings -> Secrets -> Actions):
 #   1. GCP_PROJECT_ID: "swapwithus-project"
@@ -78,7 +80,18 @@ jobs:
           gcloud builds submit --suppress-logs --tag "gcr.io/${{ secrets.GCP_PROJECT_ID }}/swapwithus-backend:$GITHUB_REF_NAME" .
 
       # ------------------------------------------------------------------------
-      # Step 6: Deploy the newly pushed image to Cloud Run (europe-north1)
+      # Step 6: Migrate the database (alembic upgrade head) with the new image and
+      # wait for it. A failure stops here, before the service is deployed.
+      # ------------------------------------------------------------------------
+      - name: Migrate Database
+        run: |
+          gcloud run jobs update swapwithus-migrate \
+            --image "gcr.io/${{ secrets.GCP_PROJECT_ID }}/swapwithus-backend:$GITHUB_REF_NAME" \
+            --region europe-north1
+          gcloud run jobs execute swapwithus-migrate --region europe-north1 --wait
+
+      # ------------------------------------------------------------------------
+      # Step 7: Deploy the newly pushed image to Cloud Run (europe-north1)
       # ------------------------------------------------------------------------
       - name: Deploy Container to Cloud Run
         run: |

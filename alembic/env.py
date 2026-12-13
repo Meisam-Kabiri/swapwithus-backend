@@ -52,8 +52,13 @@ encoded_password = urllib.parse.quote_plus(DB_PASSWORD)
 
 # Build connection string based on DB_HOST (supports localhost or remote IP)
 # NOTE: Alembic uses psycopg2 (synchronous), not asyncpg (asynchronous)
-SQLALCHEMY_URL = f"postgresql+psycopg2://{DB_USER}:{encoded_password}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
-print(f"🐘 Alembic: Connecting to Postgres at {DB_HOST}:{DB_PORT}/{DB_NAME}")
+if DB_HOST.startswith("/"):
+    # A directory: the Cloud SQL socket (the swapwithus-migrate Cloud Run job, see deploy.yml)
+    SQLALCHEMY_URL = f"postgresql+psycopg2://{DB_USER}:{encoded_password}@/{DB_NAME}?host={DB_HOST}"
+    print(f"🐘 Alembic: Connecting to Postgres through the socket in {DB_HOST} ({DB_NAME})")
+else:
+    SQLALCHEMY_URL = f"postgresql+psycopg2://{DB_USER}:{encoded_password}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+    print(f"🐘 Alembic: Connecting to Postgres at {DB_HOST}:{DB_PORT}/{DB_NAME}")
 
 # Override the sqlalchemy.url in alembic.ini with our dynamic URL
 # Note: We need to escape % signs for ConfigParser by doubling them

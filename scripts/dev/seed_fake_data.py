@@ -190,11 +190,13 @@ def offer_type_for(category: str, user_index: int, listing_index: int) -> str | 
     """
     Items: the last listing of each category is free (Pass It On); every third user offers
     their second one as "swap or free", the rest are swaps. Homes have no offer_type.
+    Caravans are never given away, so their "free" one is "swap or free" (books given away are
+    made permanent by add_listing).
     """
     if category not in OFFER_TYPE_CATEGORIES:
         return None
     if listing_index == LISTINGS_PER_CATEGORY - 1:
-        return "free"
+        return "swap_or_free" if category == "caravans" else "free"
     if listing_index == 1 and user_index % 3 == 0:
         return "swap_or_free"
     return "swap"
