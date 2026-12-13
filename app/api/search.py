@@ -2,8 +2,9 @@
 One search box over all categories in the first version (books, clothes, caravans, others).
 
 Postgres does the searching with the search_vector and search_text columns from migration
-e1f2a3b4c5d6: word search on the title, details and description, plus typo-tolerant
-matching on the title and details. Like browse, only available listings with a photo from
+e1f2a3b4c5d6 (rebuilt in b4c5d6e7f8a9 to hold the country name too): word search on the
+title, details, country name and description, plus typo-tolerant matching on the title,
+details and country name ("finlnd" still finds Finland). Like browse, only available listings with a photo from
 owners who aren't banned are shown, without private fields.
 """
 import json
