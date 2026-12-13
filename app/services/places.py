@@ -68,11 +68,16 @@ def suggest_cities(code: str, typed: str, limit: int = 10) -> list[str]:
     """Cities in a country starting with what was typed.
 
     Real names first, then cities found through another spelling ("wie" -> Vienna, from Wien),
-    biggest first within each.
+    biggest first within each. Nothing typed: the country's biggest cities.
     """
     typed = fold(typed)
     if not typed:
-        return []
+        rows = _db().execute(
+            "SELECT name FROM cities WHERE country = ? AND is_main = 1 "
+            "GROUP BY name ORDER BY MAX(population) DESC LIMIT ?",
+            (code, limit),
+        ).fetchall()
+        return [name for (name,) in rows]
     rows = _db().execute(
         # folded >= 'zur' AND folded < 'zur' + highest character = "starts with zur", using the index
         "SELECT name, MAX(is_main) AS main, MAX(population) AS people FROM cities "

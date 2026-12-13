@@ -81,7 +81,13 @@ def test_suggestions_start_with_the_biggest_city():
     # Real names first (Wiener Neustadt), then other spellings: Vienna, through "Wien"
     assert "Vienna" in suggest_cities("AT", "wie")
     assert len(suggest_cities("US", "san", limit=5)) == 5
-    assert suggest_cities("CH", "") == []
+
+
+
+def test_nothing_typed_gives_the_biggest_cities():
+    assert suggest_cities("FI", "", limit=3) == ["Helsinki", "Espoo", "Tampere"]
+    assert suggest_cities("FI", "   ")[0] == "Helsinki"
+    assert suggest_cities("AQ", "") == []  # no city list for Antarctica
 
 
 # ---------- create ----------
@@ -166,7 +172,10 @@ async def test_city_suggestions_endpoint():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         found = await client.get("/api/places/cities", params={"country": "CH", "q": "zur", "limit": 3})
         unknown = await client.get("/api/places/cities", params={"country": "Narnia", "q": "zur"})
+        nothing_typed = await client.get("/api/places/cities", params={"country": "FI"})
     assert found.status_code == 200
     assert found.json()["cities"][0] == "Zürich"
     assert len(found.json()["cities"]) == 3
     assert unknown.status_code == 422
+    assert nothing_typed.status_code == 200
+    assert nothing_typed.json()["cities"][0] == "Helsinki"
