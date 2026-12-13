@@ -16,8 +16,8 @@ def create_caravans_table_sql():
       vehicle_type VARCHAR(20) NOT NULL CHECK (vehicle_type IN ('caravan', 'campervan', 'motorhome')),
 
       -- Location
-      country VARCHAR(100) NOT NULL,
-      city VARCHAR(100) NOT NULL,
+      country VARCHAR(100) NOT NULL,  -- ISO code ("CH")
+      city VARCHAR(100) NOT NULL,  -- GeoNames spelling ("Zürich")
 
       -- Capacity
       max_guests INTEGER NOT NULL CHECK (max_guests > 0 AND max_guests <= 20),

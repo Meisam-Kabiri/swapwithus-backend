@@ -21,8 +21,8 @@ def create_clothes_table_sql():
       condition VARCHAR(20) NOT NULL CHECK (condition IN ('new', 'like_new', 'very_good', 'good', 'used')),
 
       -- Location
-      city VARCHAR(100) NOT NULL,
-      country VARCHAR(100) NOT NULL,
+      city VARCHAR(100) NOT NULL,  -- GeoNames spelling ("Zürich")
+      country VARCHAR(100) NOT NULL,  -- ISO code ("CH")
 
       -- Exchange Details
       exchange_method VARCHAR(30) NOT NULL CHECK (exchange_method IN ('pickup_only', 'shipping_possible', 'both')),

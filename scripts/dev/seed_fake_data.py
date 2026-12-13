@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from app.database.connection import create_asyncpg_pool  # noqa: E402
 from test.factories import add_listing, add_user, fake  # noqa: E402
 from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES  # noqa: E402
+from app.services.places import _db  # noqa: E402
 
 FIREBASE_AUTH_EMULATOR_HOST = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099")
 SIGNUP_URL = (
@@ -140,14 +141,22 @@ async def seed_images(pool, owner_uid: str, listing_id: str, category: str, coun
         )
 
 
+def seed_place() -> dict:
+    """A real place as the API saves it: a country code and one of its 30 biggest cities."""
+    (code,) = random.choice(_db().execute("SELECT DISTINCT country FROM cities").fetchall())
+    biggest = _db().execute(
+        "SELECT name FROM cities WHERE country = ? AND is_main = 1 ORDER BY population DESC LIMIT 30", (code,)
+    ).fetchall()
+    return {"country": code, "city": random.choice(biggest)[0]}
+
+
 def listing_overrides(category: str) -> dict:
     if category == "books":
         title, author = random.choice(BOOKS)
         return {
             "title": title,
             "author": author,
-            "country": fake.country()[:100],
-            "city": fake.city()[:100],
+            **seed_place(),
         }
     if category == "caravans":
         make, model = random.choice(CARAVANS)
@@ -158,16 +167,14 @@ def listing_overrides(category: str) -> dict:
             # Realistic length. A random tiny value (e.g. 0.00001) is rounded to 0.0 by the
             # database, which then rejects it (it must be more than 0)
             "length_meters": round(random.uniform(4.0, 9.0), 1),
-            "country": fake.country()[:100],
-            "city": fake.city()[:100],
+            **seed_place(),
         }
     if category == "clothes":
         brand = random.choice(CLOTHING_BRANDS)
         return {
             "title": f"{brand} {fake.word()}",
             "brand": brand,
-            "country": fake.country()[:100],
-            "city": fake.city()[:100],
+            **seed_place(),
         }
     if category == "others":
         title, item_type, brand = random.choice(OTHER_ITEMS)
@@ -176,13 +183,11 @@ def listing_overrides(category: str) -> dict:
             "item_type": item_type,
             "brand": brand,
             "item_size": random.choice(["fits_in_hand", "fits_in_bag", "fits_in_car", "needs_a_van"]),
-            "country": fake.country()[:100],
-            "city": fake.city()[:100],
+            **seed_place(),
         }
     # homes
     return {
-        "country": fake.country()[:20],
-        "city": fake.city()[:50],
+        **seed_place(),
     }
 
 

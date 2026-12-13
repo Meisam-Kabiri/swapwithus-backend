@@ -20,6 +20,26 @@ from app.models.user import UserCreate
 
 fake = Faker()
 
+# Real places as the API saves them (country code, GeoNames spelling): a made-up city is refused
+REAL_PLACES = [
+    ("FI", "Helsinki"), ("CH", "Zürich"), ("SE", "Gothenburg"), ("DE", "Köln"), ("FR", "Paris"),
+    ("NO", "Tromsø"), ("IR", "Tehran"), ("NL", "The Hague"), ("AT", "Vienna"), ("US", "Chicago"),
+]
+
+
+def real_place() -> tuple[str, str]:
+    return fake.random_element(REAL_PLACES)
+
+
+class RealPlaceFactory:
+    """Mixin: a listing factory picks a real country and city unless the test gives them."""
+
+    @classmethod
+    def build(cls, **kwargs):
+        if "country" not in kwargs and "city" not in kwargs:
+            kwargs["country"], kwargs["city"] = real_place()
+        return super().build(**kwargs)
+
 
 class UserCreateFactory(ModelFactory[UserCreate]):
     """Factory for generating fake UserCreate data"""
@@ -29,7 +49,7 @@ class UserCreateFactory(ModelFactory[UserCreate]):
 
 
 
-class HomeListingCreateFactory(ModelFactory[HomeListingCreate]):
+class HomeListingCreateFactory(RealPlaceFactory, ModelFactory[HomeListingCreate]):
     """Factory for generating fake HomeListingCreate data"""
 
     __model__ = HomeListingCreate
@@ -44,8 +64,7 @@ class HomeListingUpdateCreateFactoryDict:
 
     def __init__(self):
         # Slice to match database VARCHAR constraints (not just Pydantic)
-        self.country = fake.country()[:20]
-        self.city = fake.city()[:50]
+        self.country, self.city = real_place()
         self.postal_code = fake.postcode()[:20]
         self.surroundings_type = fake.word()[:20]
         self.title = fake.sentence(nb_words=6)[:100]
@@ -93,11 +112,22 @@ class HomeListingResponseFactory(ModelFactory[HomeListingResponse]):
     __check_model__ = False  # Suppress deprecation warning
 
 
-class BookListingCreateFactory(ModelFactory[BookListingCreate]):
+class BookListingCreateFactory(RealPlaceFactory, ModelFactory[BookListingCreate]):
     """Factory for generating fake BookListingCreate data"""
 
     __model__ = BookListingCreate
     __check_model__ = False  # Suppress deprecation warning
+
+    @classmethod
+    def build(cls, **kwargs):
+        """Never a random 'Pass it on' loan (books_pass_it_on_not_loan): a chosen value wins."""
+        book = super().build(**kwargs)
+        if book.offer_type == "free" and book.exchange_mode == "loan":
+            if "exchange_mode" in kwargs and "offer_type" not in kwargs:
+                book.offer_type = "swap_or_free"
+            elif "exchange_mode" not in kwargs:
+                book.exchange_mode = "permanent"
+        return book
 
 
 
@@ -108,11 +138,14 @@ class BookListingResponseFactory(ModelFactory[BookListingResponse]):
     __check_model__ = False  # Suppress deprecation warning
 
 
-class CaravanListingCreateFactory(ModelFactory[CaravanListingCreate]):
+class CaravanListingCreateFactory(RealPlaceFactory, ModelFactory[CaravanListingCreate]):
     """Factory for generating fake CaravanListingCreate data"""
 
     __model__ = CaravanListingCreate
     __check_model__ = False
+
+    # A caravan is never 'Pass it on' (caravans_no_pass_it_on)
+    offer_type = Use(lambda: Faker().random_element(["swap", "swap_or_free"]))
 
 
 
@@ -123,7 +156,7 @@ class CaravanListingResponseFactory(ModelFactory[CaravanListingResponse]):
     __check_model__ = False  # Suppress deprecation warning
 
 
-class ClothingListingCreateFactory(ModelFactory[ClothingListingCreate]):
+class ClothingListingCreateFactory(RealPlaceFactory, ModelFactory[ClothingListingCreate]):
     """Factory for generating fake ClothingListingCreate data"""
 
     __model__ = ClothingListingCreate
@@ -138,7 +171,7 @@ class ClothingListingResponseFactory(ModelFactory[ClothingListingResponse]):
     __check_model__ = False  # Suppress deprecation warning
 
 
-class OtherListingCreateFactory(ModelFactory[OtherListingCreate]):
+class OtherListingCreateFactory(RealPlaceFactory, ModelFactory[OtherListingCreate]):
     """Factory for generating fake OtherListingCreate data"""
 
     __model__ = OtherListingCreate
@@ -372,12 +405,6 @@ async def add_listing(
         data = _without_nones(
             BookListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
         )
-        # 'Pass it on' can't be a loan (books_pass_it_on_not_loan): a chosen mode wins over the offer
-        if data.get("offer_type") == "free" and data.get("exchange_mode") == "loan":
-            if "exchange_mode" in kwargs:
-                data["offer_type"] = "swap_or_free"
-            else:
-                data["exchange_mode"] = "permanent"
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(
@@ -389,9 +416,6 @@ async def add_listing(
         data = _without_nones(
             CaravanListingCreateFactory.build(**kwargs).model_dump(exclude={"listing_id", "owner_firebase_uid"})
         )
-        # A caravan can't be 'Pass it on' (caravans_no_pass_it_on)
-        if data.get("offer_type") == "free":
-            data["offer_type"] = "swap_or_free"
         cols = ", ".join(data.keys())
         placeholders = ", ".join([f"${i+1}" for i in range(len(data) + 2)])
         await pool.execute(

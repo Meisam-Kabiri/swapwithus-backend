@@ -12,6 +12,7 @@ from app.api.favorites import router as favorites_router
 from app.api.listings import router as listings_router
 from app.api.messaging import router as messaging_router
 from app.api.reports import router as reports_router
+from app.api.places import router as places_router
 from app.api.reviews import router as reviews_router
 from app.api.search import router as search_router
 from app.api.swaps import router as swaps_router
@@ -83,6 +84,7 @@ app.include_router(reviews_router, prefix="/api")
 app.include_router(reports_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(wishlists_router, prefix="/api")
+app.include_router(places_router, prefix="/api")
 
 
 @app.get("/api/health")
