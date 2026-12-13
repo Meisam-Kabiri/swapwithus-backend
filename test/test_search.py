@@ -160,3 +160,50 @@ async def test_bad_input_is_rejected(create_db_pool):
     # Search operators and quotes are plain text, never SQL
     assert (await search(q="'; DROP TABLE clothes; --")).status_code == 200
     assert (await search(q='"oversized hoodie" -red or')).status_code == 200
+
+
+# ---------- country: stored as a code, found by its name ----------
+# Liechtenstein and Monaco: the random test listings are never there (factories.REAL_PLACES)
+
+async def test_country_name_finds_listings_in_that_country(create_db_pool):
+    owner = await add_user(create_db_pool)
+    in_li = {
+        await listing(create_db_pool, owner, "books", country="LI", city="Vaduz"),
+        await listing(create_db_pool, owner, "clothes", country="LI", city="Schaan"),
+    }
+    in_mc = await listing(create_db_pool, owner, "books", country="MC", city="Monaco")
+
+    for typed in ("liechtenstein", "Liechtenstein"):
+        results = await found(q=typed, page_size=100)
+        assert in_li <= set(results)
+        assert in_mc not in results
+        assert {item["country"] for item in results.values()} <= {"LI", "Liechtenstein"}
+
+
+async def test_country_name_with_a_typo_still_matches(create_db_pool):
+    owner = await add_user(create_db_pool)
+    in_li = await listing(create_db_pool, owner, "others", country="LI", city="Vaduz")
+
+    assert in_li in await found(q="liechtenstien")
+
+
+async def test_country_name_follows_the_code(create_db_pool):
+    """country_name is filled by Postgres from the code, also when the country changes."""
+    owner = await add_user(create_db_pool)
+    listing_id = await listing(create_db_pool, owner, "books", country="FI", city="Helsinki")
+    country_name = "SELECT country_name FROM books WHERE listing_id = $1"
+    assert await create_db_pool.fetchval(country_name, listing_id) == "Finland"
+
+    await create_db_pool.execute("UPDATE books SET country = 'MC', city = 'Monaco' WHERE listing_id = $1", listing_id)
+    assert await create_db_pool.fetchval(country_name, listing_id) == "Monaco"
+    assert listing_id in await found(q="monaco")
+
+
+async def test_an_old_country_name_is_kept_as_it_is(create_db_pool):
+    """A country that isn't a code (a row from before codes) still shows and is searchable."""
+    owner = await add_user(create_db_pool)
+    listing_id = await listing(create_db_pool, owner, "books", country="Liechtenstein", city="Vaduz")
+    assert await create_db_pool.fetchval(
+        "SELECT country_name FROM books WHERE listing_id = $1", listing_id
+    ) == "Liechtenstein"
+    assert listing_id in await found(q="liechtenstein")
