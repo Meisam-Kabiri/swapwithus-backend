@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from slowapi.errors import RateLimitExceeded
 
 # Include API routers
@@ -64,6 +65,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Compress responses over 1 KB for browsers that accept gzip (browse/search shrink ~60%)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 # Added last, so it runs first and every log line in the request gets its context
 app.add_middleware(RequestContextMiddleware)
 

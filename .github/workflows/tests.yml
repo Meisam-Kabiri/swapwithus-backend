@@ -87,4 +87,5 @@ jobs:
           test/test_pass_it_on_rules.py
           test/test_places.py
           test/test_profile_update.py
+          test/test_gzip.py
           test/test_create_tables.py
