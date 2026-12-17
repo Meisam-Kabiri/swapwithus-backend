@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.constants import LISTING_CATEGORIES
 from app.main import app
 from app.middleware.auth import get_optional_firebase_uid
 
@@ -97,7 +98,9 @@ async def test_browse_never_returns_exact_location(create_db_pool, category):
         listing_id,
         f"https://storage.test/{listing_id}.jpg",
     )
-    data = await get(f"api/browse?category={category}&page=1&page_size=100")
+    # Homes aren't live yet, so "all" leaves them out; check "all" as if they were
+    with patch("app.api.browse.LIVE_CATEGORIES", LISTING_CATEGORIES):
+        data = await get(f"api/browse?category={category}&page=1&page_size=100&ids={listing_id}")
     assert data["listings"]
     for listing in data["listings"]:
         assert not ADDRESS_KEYS & listing.keys()
@@ -292,10 +295,14 @@ async def test_listing_detail_never_returns_owner_details(create_db_pool, catego
 
 @pytest.mark.parametrize("category", ["clothes", "caravans", "all"])
 async def test_browse_never_returns_owner_details(create_db_pool, category):
+    ids = []
     for listing_category in ("clothes", "caravans"):
-        await add_listing_with_owner_details(create_db_pool, listing_category)
+        _, listing_id = await add_listing_with_owner_details(create_db_pool, listing_category)
+        ids.append(listing_id)
 
-    data = await get(f"api/browse?category={category}&page=1&page_size=100")
+    # Caravans aren't live yet, so "all" leaves them out; check "all" as if they were
+    with patch("app.api.browse.LIVE_CATEGORIES", LISTING_CATEGORIES):
+        data = await get(f"api/browse?category={category}&page=1&page_size=100&ids={ids[0]}&ids={ids[1]}")
     assert data["listings"]
     for listing in data["listings"]:
         assert not OWNER_KEYS & listing.keys()

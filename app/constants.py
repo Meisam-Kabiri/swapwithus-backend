@@ -11,6 +11,10 @@ from typing import Literal, get_args
 ListingCategory = Literal["homes", "books", "clothes", "caravans", "others"]
 LISTING_CATEGORIES = list(get_args(ListingCategory))
 
+# Categories open on the site. Browse "all" shows only these. Keep in step with `live` in
+# swapwithus-web/src/constants/categories.ts.
+LIVE_CATEGORIES = ["books", "clothes", "others"]
+
 # What the owner wants in return. Not for homes: homes can't be given away for free.
 # (Different from exchange_method, which is how the item gets there: pickup or shipping.)
 #   swap          the owner wants something back (the default, what every listing was before)
