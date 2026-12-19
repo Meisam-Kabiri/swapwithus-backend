@@ -30,8 +30,7 @@ def setup(monkeypatch):
     moderation._ban_cache.clear()
     with patch.object(moderation.firebase_auth, "revoke_refresh_tokens") as revoke, \
          patch.object(moderation.firebase_auth, "update_user") as update, \
-         patch("app.services.listing_privacy._accepted_conversations", return_value=[]), \
-         patch("app.api.users.close_chats_of_deleted_user", return_value={"chats_closed": 0, "chat_media_deleted": 0}):
+         patch("app.services.listing_privacy._accepted_conversations", return_value=[]):
         yield {"revoke": revoke, "update": update}
     app.dependency_overrides.clear()
     moderation._ban_cache.clear()

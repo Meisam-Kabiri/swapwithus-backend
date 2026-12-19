@@ -269,7 +269,3 @@ LANGUAGES = {
 }
 LANGUAGE_CODES = frozenset(LANGUAGES)
 MAX_PROFILE_LANGUAGES = 10
-
-# Chats of a deleted account stay readable for the other person this many days, then Firestore
-# deletes them by itself (TTL on expire_at, see app/services/chat_cleanup.py)
-CHAT_KEEP_DAYS = 90

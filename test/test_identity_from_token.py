@@ -115,8 +115,7 @@ async def test_delete_me_only_deletes_the_logged_in_user(create_db_pool):
     other = await add_user(create_db_pool)
     app.dependency_overrides[extract_firebase_user_uid] = lambda: me
 
-    with patch("app.api.users.delete_all_images_from_storage", new=AsyncMock()), \
-         patch("app.api.users.close_chats_of_deleted_user", return_value={"chats_closed": 0, "chat_media_deleted": 0}):
+    with patch("app.api.users.delete_all_images_from_storage", new=AsyncMock()):
         async with client() as c:
             response = await c.delete("/api/users/me")
 

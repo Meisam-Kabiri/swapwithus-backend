@@ -21,10 +21,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from firebase_admin import firestore
 
-from app.database.connection import get_pool_from_request
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
-from app.services.chat_cleanup import is_closed
 from app.models.message import (
     ConversationStatusUpdate,
     CreateConversationRequest,
@@ -50,8 +48,6 @@ db = firestore.client(database_id="firestore-messages-databases")
 # whole server, so:
 # - endpoints that only talk to Firestore are plain "def": FastAPI runs them in a thread pool
 # - endpoints that also await something wrap each Firestore call in asyncio.to_thread
-
-CONVERSATION_CLOSED = "This conversation is closed: the other person deleted their account"
 
 # Firestore allows at most 500 writes per batch
 FIRESTORE_BATCH_LIMIT = 450
@@ -108,17 +104,7 @@ def get_unread_count_for_user(conversation_data: dict, user_uid: str) -> int:
 # ============================================
 
 
-async def recipient_must_exist(request: Request, data: CreateConversationRequest) -> None:
-    """You can only message an existing account (not a deleted one, not a made-up id)."""
-    async with get_pool_from_request(request).acquire() as conn:
-        exists = await conn.fetchval(
-            "SELECT 1 FROM users WHERE owner_firebase_uid = $1", data.recipient_uid
-        )
-    if not exists:
-        raise HTTPException(status_code=404, detail="User not found")
-
-
-@router.post("/conversations", dependencies=[Depends(recipient_must_exist)])
+@router.post("/conversations")
 @limiter.limit("10/minute")
 def create_conversation(
     request: Request,
@@ -149,8 +135,6 @@ def create_conversation(
             if (data.recipient_uid in conv_data.get("participants", []) and
                 conv_data.get("requester_listing_id") == data.requester_listing_id and
                 conv_data.get("recipient_listing_id") == data.recipient_listing_id):
-                if is_closed(conv_data):
-                    raise HTTPException(status_code=403, detail=CONVERSATION_CLOSED)
                 existing_conv_id = conv.id
                 break
 
@@ -354,9 +338,6 @@ async def get_messages(
             if msg_data.get("media_path"):
                 message["mediaPath"] = msg_data["media_path"]
                 message["mediaType"] = msg_data.get("media_type")
-            if msg_data.get("media_removed"):  # its file was deleted with a deleted account
-                message["mediaRemoved"] = True
-                message["mediaType"] = msg_data.get("media_type")
 
             message_list.append(message)
 
@@ -417,8 +398,6 @@ async def send_message(
         conv_data = conv_doc.to_dict()
         if not is_participant(conv_data, sender_uid):
             raise HTTPException(status_code=403, detail="Not a participant in this conversation")
-        if is_closed(conv_data):
-            raise HTTPException(status_code=403, detail=CONVERSATION_CLOSED)
 
         # Determine receiver
         receiver_uid = get_other_user_uid(conv_data, sender_uid)
@@ -513,8 +492,6 @@ async def get_media_links(
             raise HTTPException(status_code=404, detail="Conversation not found")
         if not is_participant(conv_doc.to_dict(), user_uid):
             raise HTTPException(status_code=403, detail="Not a participant in this conversation")
-        if is_closed(conv_doc.to_dict()):
-            raise HTTPException(status_code=403, detail=CONVERSATION_CLOSED)
 
         refs = {ref: media_path_from_stored(ref, conversation_id) for ref in set(data.refs)}
         links = await sign_message_media([p for p in refs.values() if p])
@@ -611,8 +588,6 @@ def update_conversation_status(
         # Only host can accept/decline
         if user_uid != conv_data.get("recipient_uid"):
             raise HTTPException(status_code=403, detail="Only the host can accept/decline")
-        if is_closed(conv_data):
-            raise HTTPException(status_code=403, detail=CONVERSATION_CLOSED)
 
         # Update status
         conv_ref.update({"status": data.status})

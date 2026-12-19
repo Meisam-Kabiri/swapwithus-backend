@@ -13,7 +13,6 @@ Security
 - Responses use snake_case field names (the admin dashboard reads them that way).
 """
 
-import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Literal
@@ -30,7 +29,6 @@ from app.models.admin import (AdminNotes, AdminReason, BanUserRequest, Dashboard
                               PaginatedResponse, SwapManagement, UserManagement)
 from app.models.report import ReportResolve, ReportWithDetails
 from app.services import account_data, moderation
-from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.gcp_image_service import delete_all_images_from_storage
 
 logger = logging.getLogger(__name__)
@@ -359,18 +357,8 @@ async def delete_user(
         raise HTTPException(status_code=403, detail="Use Delete account to delete yourself")
     if moderation.is_owner(user_id):
         raise HTTPException(status_code=403, detail="Owner accounts can't be deleted")
-    is_admin = await conn.fetchval("SELECT is_admin FROM users WHERE owner_firebase_uid = $1", user_id)
-    if is_admin is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if is_admin:
+    if await conn.fetchval("SELECT is_admin FROM users WHERE owner_firebase_uid = $1", user_id):
         raise HTTPException(status_code=403, detail="Admins can't be deleted; remove their admin rights first")
-
-    # Chats first: if Firestore fails, nothing is deleted and the admin can simply retry
-    try:
-        chats = await asyncio.to_thread(close_chats_of_deleted_user, user_id)
-    except Exception as e:
-        logger.error(f"Closing chats of {user_id} failed: {type(e).__name__}: {e}", exc_info=True)
-        raise HTTPException(status_code=503, detail="Couldn't close the user's chats. Nothing was deleted; please try again.")
 
     async with conn.transaction():  # the deletion and its audit log entry together
         deleted = await account_data.delete_user_rows(conn, user_id)
@@ -390,7 +378,6 @@ async def delete_user(
         "deleted_photos": deleted["photos"],
         "photos_removed_from_storage": bool(photos_removed),
         "login_deleted": login_deleted,
-        **chats,
     }
 
 

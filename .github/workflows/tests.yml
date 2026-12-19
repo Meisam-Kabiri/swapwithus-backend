@@ -91,5 +91,4 @@ jobs:
           test/test_browse_paging.py
           test/test_admin_user_data.py
           test/test_account_data_coverage.py
-          test/test_chat_cleanup.py
           test/test_create_tables.py

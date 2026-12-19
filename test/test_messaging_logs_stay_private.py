@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api import messaging
 from app.main import app
 from app.middleware.auth import extract_firebase_user_uid
 
@@ -31,7 +30,6 @@ def conversation_doc():
 def firestore_db():
     app.state.limiter.enabled = False
     app.dependency_overrides[extract_firebase_user_uid] = lambda: SENDER
-    app.dependency_overrides[messaging.recipient_must_exist] = lambda: None  # no database here
     db = MagicMock()
     conversations = db.collection.return_value
     conversations.document.return_value.get.return_value = conversation_doc()
