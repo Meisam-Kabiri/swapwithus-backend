@@ -2,6 +2,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.constants import LANGUAGE_CODES, MAX_PROFILE_LANGUAGES
 from app.models.utils import snake_to_camel
 
 
@@ -17,9 +18,10 @@ class UserCreate(BaseModel):
 class UserUpdate(BaseModel):
     """The whole profile, as the Edit Profile form sends it on every save.
 
-    All 7 fields must be in the request, so a field left out can't be wiped by accident:
+    All 8 fields must be in the request, so a field left out can't be wiped by accident:
     a missing one is a 422. An empty box ("", spaces or null) clears that field.
-    The name can't be empty.
+    The name can't be empty. languages is a list of ISO 639-1 codes (["en", "fi"]); null or []
+    clears it.
     """
 
     model_config = ConfigDict(
@@ -33,6 +35,7 @@ class UserUpdate(BaseModel):
     instagram_id: Annotated[str, Field(max_length=100, min_length=2)] | None
     facebook_id: Annotated[str, Field(max_length=100, min_length=2)] | None
     profile_image: Annotated[str, Field(max_length=500)] | None
+    languages: list[str] | None
 
     @field_validator("*", mode="before")
     @classmethod
@@ -41,6 +44,17 @@ class UserUpdate(BaseModel):
             value = value.strip()
             return value or None
         return value
+
+    @field_validator("languages", mode="after")
+    @classmethod
+    def known_language_codes(cls, codes):
+        cleaned = list(dict.fromkeys(code.strip().lower() for code in codes or []))  # no repeats
+        unknown = [code for code in cleaned if code not in LANGUAGE_CODES]
+        if unknown:
+            raise ValueError(f"Unknown language code: {', '.join(unknown)}")
+        if len(cleaned) > MAX_PROFILE_LANGUAGES:
+            raise ValueError(f"At most {MAX_PROFILE_LANGUAGES} languages")
+        return cleaned
 
     @model_validator(mode="after")
     def name_cannot_be_empty(self):

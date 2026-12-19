@@ -46,7 +46,10 @@ def create_users_table_sql():
       ban_reason TEXT,
       banned_at TIMESTAMPTZ,
       ban_duration_days INTEGER,
-      last_active TIMESTAMPTZ
+      last_active TIMESTAMPTZ,
+
+      -- Languages they speak: ISO 639-1 codes such as {en,fi,fa} (allowed codes: LANGUAGE_CODES)
+      languages TEXT[] NOT NULL DEFAULT '{}'
   );
 
 

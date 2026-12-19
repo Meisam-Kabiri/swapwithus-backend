@@ -16,7 +16,7 @@ from app.models.utils import snake_to_camel
 
 PROFILE = """
     SELECT name, phone_country_code, phone_number, linkedin_url, instagram_id, facebook_id,
-           profile_image
+           profile_image, languages
     FROM users WHERE owner_firebase_uid = $1
 """
 
@@ -29,6 +29,7 @@ FORM = {
     "instagram_id": "jason_insta",
     "facebook_id": None,
     "profile_image": None,
+    "languages": ["en", "fi"],
 }
 
 
@@ -50,7 +51,8 @@ async def user_with_full_profile(pool):
     await pool.execute(
         """UPDATE users SET phone_country_code = '+352', phone_number = '401234567',
            linkedin_url = 'https://linkedin.com/in/jason', instagram_id = 'old_insta',
-           facebook_id = 'jason_f', profile_image = 'https://img.example/j.jpg'
+           facebook_id = 'jason_f', profile_image = 'https://img.example/j.jpg',
+           languages = '{en,sv}'
            WHERE owner_firebase_uid = $1""",
         uid,
     )
@@ -92,6 +94,7 @@ async def test_camel_case_names_work_too(create_db_pool):
         "instagramId": "jason_insta",
         "facebookId": None,
         "profileImage": None,
+        "languages": ["fa"],
     }
 
     response = await save(uid, camel)
@@ -155,3 +158,72 @@ async def test_missing_user_gets_404_not_500(create_db_pool):
     response = await save("nobody_" + "x" * 20, FORM)
 
     assert response.status_code == 404
+
+
+# ---------- languages ----------
+
+async def languages_of(pool, uid):
+    return await pool.fetchval("SELECT languages FROM users WHERE owner_firebase_uid = $1", uid)
+
+
+async def test_language_codes_are_cleaned_up(create_db_pool):
+    uid = await user_with_full_profile(create_db_pool)
+
+    response = await save(uid, {**FORM, "languages": [" EN", "fi", "en", "Fa"]})
+
+    assert response.status_code == 200, response.text
+    assert await languages_of(create_db_pool, uid) == ["en", "fi", "fa"]
+
+
+@pytest.mark.parametrize("empty", [[], None])
+async def test_no_languages_clears_them(create_db_pool, empty):
+    uid = await user_with_full_profile(create_db_pool)
+
+    response = await save(uid, {**FORM, "languages": empty})
+
+    assert response.status_code == 200, response.text
+    assert await languages_of(create_db_pool, uid) == []
+
+
+@pytest.mark.parametrize("languages,error", [
+    (["en", "klingon"], "Unknown language code: klingon"),
+    (["english"], "Unknown language code: english"),
+    ([""], "Unknown language code"),
+    (["en", 5], "valid string"),
+    ("en", "valid list"),
+    (["en", "fi", "sv", "de", "fr", "es", "it", "pt", "nl", "da", "no"], "At most 10 languages"),
+])
+async def test_wrong_languages_are_refused_and_nothing_changes(create_db_pool, languages, error):
+    uid = await user_with_full_profile(create_db_pool)
+
+    response = await save(uid, {**FORM, "languages": languages})
+
+    assert response.status_code == 422
+    assert error in response.text
+    assert await languages_of(create_db_pool, uid) == ["en", "sv"]
+
+
+async def test_languages_are_on_my_profile_and_the_public_profile(create_db_pool):
+    from unittest.mock import patch
+
+    from app.middleware.auth import get_optional_firebase_uid
+
+    uid = await user_with_full_profile(create_db_pool)
+    stranger = await add_user(create_db_pool)
+    no_chats = patch("app.services.listing_privacy._accepted_conversations", return_value=[])
+    with no_chats:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            app.dependency_overrides[extract_firebase_user_uid] = lambda: uid
+            mine = (await c.get("/api/users/me")).json()
+            app.dependency_overrides[get_optional_firebase_uid] = lambda: stranger
+            public = (await c.get(f"/api/users/{uid}")).json()
+
+    assert mine["languages"] == ["en", "sv"]
+    assert public["languages"] == ["en", "sv"]
+    assert public["name"] == "Jason"  # a stranger still only sees the first name
+
+
+async def test_a_new_user_has_no_languages(create_db_pool):
+    uid = await add_user(create_db_pool)
+
+    assert await languages_of(create_db_pool, uid) == []

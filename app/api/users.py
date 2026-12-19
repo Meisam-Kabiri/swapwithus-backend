@@ -36,7 +36,7 @@ async def get_my_user_data(
     """
     query = """
         SELECT owner_firebase_uid, email, name, profile_image, phone_country_code, phone_number,
-               linkedin_url, instagram_id, facebook_id, created_at, updated_at
+               linkedin_url, instagram_id, facebook_id, languages, created_at, updated_at
         FROM users
         WHERE owner_firebase_uid = $1
     """
@@ -58,7 +58,7 @@ async def update_my_user_data(
     Update current user's own profile data
     UID is extracted from Firebase token, not from URL
 
-    All 7 fields must be sent (see UserUpdate); an empty field clears it.
+    All 8 fields must be sent (see UserUpdate); an empty field clears it.
     """
     query = """
         UPDATE users
@@ -70,8 +70,9 @@ async def update_my_user_data(
             instagram_id = $5,
             facebook_id = $6,
             profile_image = $7,
+            languages = $8,
             updated_at = NOW()
-        WHERE owner_firebase_uid = $8
+        WHERE owner_firebase_uid = $9
     """
     logger.info(f"Updating profile of user {uid}")
 
@@ -86,6 +87,7 @@ async def update_my_user_data(
                 user.instagram_id,
                 user.facebook_id,
                 user.profile_image,
+                user.languages,
                 uid,
             )
             if result == "UPDATE 0":
@@ -117,7 +119,7 @@ async def get_user_data(
     async with get_pool_from_request(request).acquire() as conn:
         # Get basic user info
         user_row = await conn.fetchrow(
-            "SELECT owner_firebase_uid, name, profile_image FROM users WHERE owner_firebase_uid = $1",
+            "SELECT owner_firebase_uid, name, profile_image, languages FROM users WHERE owner_firebase_uid = $1",
             uid
         )
         if not user_row:
@@ -169,6 +171,7 @@ async def get_user_data(
             "owner_firebase_uid": user_row["owner_firebase_uid"],
             "name": user_row["name"] if show_full_identity else first_name_only(user_row["name"]),
             "profileImage": user_row["profile_image"] if show_full_identity else None,
+            "languages": user_row["languages"],
             "totalReviews": total_reviews,
             "averageRating": average_rating,
             "totalSwapsCompleted": total_swaps,
