@@ -24,8 +24,10 @@ def setup(monkeypatch):
     moderation._ban_cache.clear()
     with patch.object(moderation.firebase_auth, "delete_user") as delete_login, \
          patch("app.services.account_data._conversations_of", return_value=CHATS) as chats, \
-         patch("app.api.admin.delete_all_images_from_storage", new=AsyncMock(return_value=True)) as storage:
-        yield {"delete_login": delete_login, "chats": chats, "storage": storage}
+         patch("app.api.admin.delete_all_images_from_storage", new=AsyncMock(return_value=True)) as storage, \
+         patch("app.api.admin.close_chats_of_deleted_user",
+               return_value={"chats_closed": 2, "chat_media_deleted": 3}) as close_chats:
+        yield {"delete_login": delete_login, "chats": chats, "storage": storage, "close_chats": close_chats}
     app.dependency_overrides.clear()
     moderation._ban_cache.clear()
 
@@ -148,6 +150,8 @@ async def test_delete_removes_the_user_their_data_photos_and_login(create_db_poo
         "deleted_photos": 1,
         "photos_removed_from_storage": True,
         "login_deleted": True,
+        "chats_closed": 2,
+        "chat_media_deleted": 3,
     }
     pool = create_db_pool
     assert await pool.fetchval("SELECT 1 FROM users WHERE owner_firebase_uid = $1", d["user"]) is None
@@ -158,6 +162,7 @@ async def test_delete_removes_the_user_their_data_photos_and_login(create_db_poo
     assert await pool.fetchval("SELECT 1 FROM others WHERE listing_id = $1", d["others_listing"]) == 1
     setup["storage"].assert_awaited_once_with([d["photo"]])
     setup["delete_login"].assert_called_once_with(d["user"])
+    setup["close_chats"].assert_called_once_with(d["user"])
     log = await audit_log(pool, d["user"])
     assert [(e["action"], e["reason"]) for e in log] == [("delete_user", "User is under 18 years old")]
 

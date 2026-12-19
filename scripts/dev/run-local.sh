@@ -53,10 +53,15 @@ if [ ! -f "${LOCAL_GCS_SIGNING_KEY}" ]; then
   python "${REPO_ROOT}/scripts/dev/gen-local-gcs-key.py" "${LOCAL_GCS_SIGNING_KEY}"
 fi
 
-echo "🪣 Ensuring bucket '${GOOGLE_CLOUD_STORAGE_BUCKET}' exists in the emulator..."
-curl -fs -X POST "${STORAGE_EMULATOR_HOST}/storage/v1/b?project=local-dev" \
-  -H "Content-Type: application/json" \
-  -d "{\"name\":\"${GOOGLE_CLOUD_STORAGE_BUCKET}\"}" >/dev/null 2>&1 || true
+# Two buckets: listing photos, and chat media (photos, videos and voice messages in chats,
+# app/services/messaging_media_service.py)
+CHAT_MEDIA_BUCKET="${FIREBASE_STORAGE_BUCKET:-swapwithus-project.firebasestorage.app}"
+for bucket in "${GOOGLE_CLOUD_STORAGE_BUCKET}" "${CHAT_MEDIA_BUCKET}"; do
+  echo "🪣 Ensuring bucket '${bucket}' exists in the emulator..."
+  curl -fs -X POST "${STORAGE_EMULATOR_HOST}/storage/v1/b?project=local-dev" \
+    -H "Content-Type: application/json" \
+    -d "{\"name\":\"${bucket}\"}" >/dev/null 2>&1 || true
+done
 
 echo "📦 Applying migrations..."
 ./scripts/alembic-local.sh upgrade head

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -12,6 +13,7 @@ from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_fi
 from app.middleware.rate_limit import limiter
 from app.models.user import UserCreate, UserUpdate
 from app.services.account_data import delete_user_rows
+from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.gcp_image_service import delete_all_images_from_storage
 from app.services.listing_privacy import can_view_full_identity, first_name_only
 from app.utils.cdn_auth import cdn_url_sql
@@ -282,13 +284,25 @@ async def delete_my_account(
     """Delete the logged-in user's account. UID is extracted from Firebase token."""
     try:
         async with get_pool_from_request(request).acquire() as conn:
-            deleted = await delete_user_rows(conn, uid)
-            if deleted is None:
+            if not await conn.fetchval("SELECT 1 FROM users WHERE owner_firebase_uid = $1", uid):
                 logger.info(f"User {uid} not in database, skipping deletion")
                 return JSONResponse(
                     status_code=200,
                     content={"message": "User not in database but deleted successfully"},
                 )
+
+            # Chats first: if Firestore fails, nothing is deleted and the user can simply retry
+            try:
+                await asyncio.to_thread(close_chats_of_deleted_user, uid)
+            except Exception as e:
+                logger.error(f"Closing chats of {uid} failed: {type(e).__name__}: {e}", exc_info=True)
+                raise HTTPException(
+                    status_code=503, detail="Couldn't delete your account. Please try again."
+                )
+
+            deleted = await delete_user_rows(conn, uid)
+            if deleted is None:  # deleted at the same moment by another request
+                raise HTTPException(status_code=404, detail="User not found")
 
             # Delete images from storage after DB transaction
             await delete_all_images_from_storage(deleted["photo_urls"])
@@ -298,6 +312,8 @@ async def delete_my_account(
                 status_code=200, content={"message": "User and related data deleted successfully"}
             )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error deleting user {uid}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete user. Please try again.")
