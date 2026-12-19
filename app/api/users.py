@@ -11,6 +11,7 @@ from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_fi
                                  get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
 from app.models.user import UserCreate, UserUpdate
+from app.services.account_data import delete_user_rows
 from app.services.gcp_image_service import delete_all_images_from_storage
 from app.services.listing_privacy import can_view_full_identity, first_name_only
 from app.utils.cdn_auth import cdn_url_sql
@@ -20,10 +21,6 @@ logger.setLevel(logging.INFO)
 
 
 # IDs of every listing a user owns, in all category tables ($1 = the user's uid)
-OWN_LISTING_IDS_SQL = " UNION ALL ".join(
-    f"SELECT listing_id FROM {category} WHERE owner_firebase_uid = $1" for category in LISTING_CATEGORIES
-)
-
 router = APIRouter(prefix="/users", tags=["users"])
 
 
@@ -282,39 +279,16 @@ async def delete_my_account(
     """Delete the logged-in user's account. UID is extracted from Firebase token."""
     try:
         async with get_pool_from_request(request).acquire() as conn:
-            # First delete user's listings (if any)
-            exist_user = await conn.fetchval(
-                "SELECT 1 FROM users WHERE owner_firebase_uid = $1", uid
-            )
-            if not exist_user:
+            deleted = await delete_user_rows(conn, uid)
+            if deleted is None:
                 logger.info(f"User {uid} not in database, skipping deletion")
                 return JSONResponse(
                     status_code=200,
                     content={"message": "User not in database but deleted successfully"},
                 )
 
-            async with conn.transaction():
-                # Get all images to delete from storage
-                image_urls = await conn.fetch(
-                    "SELECT public_url FROM images WHERE owner_firebase_uid = $1", uid
-                )
-
-                # Clean up favorites referencing this user's listings
-                await conn.execute(
-                    f"""
-                    DELETE FROM favorites
-                    WHERE listing_id IN ({OWN_LISTING_IDS_SQL})
-                    """,
-                    uid,
-                )
-
-                # Delete user (CASCADE deletes their listings in every category table, images, and their own favorites)
-                result = await conn.execute("DELETE FROM users WHERE owner_firebase_uid = $1", uid)
-                if result == "DELETE 0":
-                    raise HTTPException(status_code=404, detail="User not found")
-
             # Delete images from storage after DB transaction
-            await delete_all_images_from_storage([image["public_url"] for image in image_urls])
+            await delete_all_images_from_storage(deleted["photo_urls"])
 
             logger.info(f"Successfully deleted user and images for userID: {uid}")
             return JSONResponse(

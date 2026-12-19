@@ -13,6 +13,7 @@ Security
 - Responses use snake_case field names (the admin dashboard reads them that way).
 """
 
+import logging
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -27,7 +28,10 @@ from app.middleware.rate_limit import limiter
 from app.models.admin import (AdminNotes, AdminReason, BanUserRequest, DashboardStats,
                               PaginatedResponse, SwapManagement, UserManagement)
 from app.models.report import ReportResolve, ReportWithDetails
-from app.services import moderation
+from app.services import account_data, moderation
+from app.services.gcp_image_service import delete_all_images_from_storage
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(verify_admin)])
 
@@ -309,6 +313,72 @@ async def unban_user(
     except moderation.ModerationError as e:
         _moderation_http(e)
     return {"success": True, "message": "User has been unbanned", "unbanned_by": admin_uid}
+
+
+@router.get("/users/{user_id}/export")
+@limiter.limit("20/hour")
+async def export_user(
+    request: Request,
+    user_id: str,
+    admin_uid: str = Depends(verify_admin),
+    conn: asyncpg.Connection = Depends(get_db_conn),
+):
+    """
+    Everything we hold about a user, as JSON, to answer a "give me my data" request (GDPR right
+    of access and portability): account, listings, photos, favourites, wishlists, swaps,
+    reviews, reports and chats with their messages. Logged in the audit log.
+    """
+    try:
+        data = await account_data.export_user_data(conn, user_id)
+    except Exception as e:
+        logger.error(f"Export of user {user_id} failed: {type(e).__name__}: {e}", exc_info=True)
+        raise HTTPException(status_code=503, detail="Couldn't collect all the data. Please try again.")
+    if data is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    await moderation.log_admin_action(conn, admin_uid, "export_user_data", "user", user_id)
+    return data
+
+
+@router.post("/users/{user_id}/delete")
+@limiter.limit("10/hour")
+async def delete_user(
+    request: Request,
+    user_id: str,
+    body: AdminReason,
+    admin_uid: str = Depends(verify_admin),
+    conn: asyncpg.Connection = Depends(get_db_conn),
+):
+    """
+    Delete a user completely, the same as "Delete my account" (for example someone under 18,
+    or a deletion request by email): database rows, listing photos and the login.
+    Admins and owners can't be deleted here (remove the admin rights first), nor yourself.
+    """
+    if user_id == admin_uid:
+        raise HTTPException(status_code=403, detail="Use Delete account to delete yourself")
+    if moderation.is_owner(user_id):
+        raise HTTPException(status_code=403, detail="Owner accounts can't be deleted")
+    if await conn.fetchval("SELECT is_admin FROM users WHERE owner_firebase_uid = $1", user_id):
+        raise HTTPException(status_code=403, detail="Admins can't be deleted; remove their admin rights first")
+
+    async with conn.transaction():  # the deletion and its audit log entry together
+        deleted = await account_data.delete_user_rows(conn, user_id)
+        if deleted is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        photo_urls = deleted.pop("photo_urls")
+        await moderation.log_admin_action(conn, admin_uid, "delete_user", "user", user_id, body.reason, deleted)
+
+    photos_removed = await delete_all_images_from_storage(photo_urls)
+    login_deleted = await moderation._firebase(moderation.firebase_auth.delete_user, user_id)
+    return {
+        "success": True,
+        "message": "User has been deleted",
+        "deleted_by": admin_uid,
+        "deleted_user_id": user_id,
+        "deleted_listings": deleted["listings"],
+        "deleted_photos": deleted["photos"],
+        "photos_removed_from_storage": bool(photos_removed),
+        "login_deleted": login_deleted,
+    }
 
 
 async def _set_admin(conn, admin_uid: str, user_id: str, make_admin: bool) -> None:

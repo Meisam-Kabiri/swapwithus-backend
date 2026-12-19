@@ -89,4 +89,6 @@ jobs:
           test/test_profile_update.py
           test/test_gzip.py
           test/test_browse_paging.py
+          test/test_admin_user_data.py
+          test/test_account_data_coverage.py
           test/test_create_tables.py
