@@ -107,6 +107,15 @@ _USER_SWAPS_SQL = """
 """
 
 
+# How many listings the user owns (any status), in every category, for a users row aliased "u"
+_USER_LISTINGS_SQL = (
+    "(" + " + ".join(
+        f"(SELECT COUNT(*) FROM {c} WHERE owner_firebase_uid = u.owner_firebase_uid)"
+        for c in LISTING_CATEGORIES
+    ) + ") AS total_listings"
+)
+
+
 def _user_row(row) -> UserManagement:
     data = dict(row)
     data["is_owner"] = moderation.is_owner(data["owner_firebase_uid"])
@@ -200,7 +209,8 @@ async def get_users(
         SELECT u.owner_firebase_uid, u.email, u.name AS display_name, u.trust_score,
                ({moderation.ACTIVE_BAN_SQL}) AS is_banned, COALESCE(u.is_admin, FALSE) AS is_admin,
                u.ban_reason, u.banned_at, u.created_at, u.last_active,
-               {_USER_SWAPS_SQL}
+               {_USER_SWAPS_SQL},
+               {_USER_LISTINGS_SQL}
         FROM users u
         {where}
         ORDER BY {order} NULLS LAST
@@ -230,7 +240,8 @@ async def get_user_details(
         SELECT u.owner_firebase_uid, u.email, u.name AS display_name, u.trust_score,
                ({moderation.ACTIVE_BAN_SQL}) AS is_banned, COALESCE(u.is_admin, FALSE) AS is_admin,
                u.ban_reason, u.banned_at, u.ban_duration_days, u.created_at, u.last_active,
-               {_USER_SWAPS_SQL}
+               {_USER_SWAPS_SQL},
+               {_USER_LISTINGS_SQL}
         FROM users u WHERE u.owner_firebase_uid = $1
         """,
         user_id,

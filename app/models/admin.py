@@ -44,6 +44,7 @@ class UserManagement(BaseModel):
     trust_score: int | None
     total_swaps: int
     completed_swaps: int
+    total_listings: int = 0  # every listing they own, any status, all categories
     average_rating: float | None
     is_banned: bool
     is_admin: bool

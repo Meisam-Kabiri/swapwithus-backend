@@ -358,6 +358,25 @@ async def test_users_list_is_snake_case_with_ban_and_owner_flags(create_db_pool,
     assert me["is_owner"] is True and me["is_admin"] is True and me["is_banned"] is False
 
 
+async def test_users_list_and_details_count_every_listing_the_user_owns(create_db_pool):
+    # The admin users page showed "0 listings" for everyone: the list never sent the count
+    boss = await admin(create_db_pool)
+    owner, empty = await add_user(create_db_pool), await add_user(create_db_pool)
+    await add_listing(create_db_pool, owner, "books", num_images=0)
+    await add_listing(create_db_pool, owner, "books", num_images=0)
+    await add_listing(create_db_pool, owner, "clothes", num_images=0)
+    paused = await add_listing(create_db_pool, owner, "others", num_images=0)
+    await create_db_pool.execute("UPDATE others SET status = 'paused' WHERE listing_id = $1", paused)
+
+    users = (await call("get", "/api/admin/users?page_size=100", boss)).json()["items"]
+    counts = {u["owner_firebase_uid"]: u["total_listings"] for u in users}
+    details = (await call("get", f"/api/admin/users/{owner}", boss)).json()
+
+    assert counts[owner] == 4  # paused ones count too: they are still the user's listings
+    assert counts[empty] == 0
+    assert details["user"]["total_listings"] == details["total_listings"] == 4
+
+
 async def test_stats_count_swap_chains(create_db_pool):
     boss = await admin(create_db_pool)
     before = (await call("get", "/api/admin/stats", boss)).json()
