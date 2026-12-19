@@ -1,12 +1,30 @@
-import asyncio
+"""Drop the old two-person swaps table
 
-from app.database.connection import get_db_connection
+Revision ID: c5d6e7f8a9b0
+Revises: b4c5d6e7f8a9
+Create Date: 2026-12-19
+
+Swaps live in swap_chains + swap_legs (added in b8f2c1a4d9e7, which kept the old table "until the
+chain API replaces it"). It has, and nothing reads or writes the old `swaps` table any more.
+Its "cancelled_by" column had no delete rule, so it could even block deleting a user.
+downgrade() recreates the empty table.
+"""
+from typing import Sequence, Union
+
+from alembic import op
+
+revision: str = 'c5d6e7f8a9b0'
+down_revision: Union[str, Sequence[str], None] = 'b4c5d6e7f8a9'
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
 
 
-def create_swaps_table_sql():
-    """Return SQL statement to create the 'swaps' table."""
+def upgrade() -> None:
+    op.execute("DROP TABLE IF EXISTS swaps")
 
-    return """
+
+def downgrade() -> None:
+    op.execute("""
     CREATE TABLE IF NOT EXISTS swaps (
       swap_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       category VARCHAR(50) NOT NULL,
@@ -68,25 +86,4 @@ def create_swaps_table_sql():
     -- Index for finding swaps between two users
     CREATE INDEX IF NOT EXISTS idx_swaps_users ON swaps(user_a_uid, user_b_uid);
 
-    """
-
-
-def main():
-    """Main function to create the 'swaps' table."""
-
-    async def run():
-        conn = await get_db_connection()
-        try:
-            create_table_sql = create_swaps_table_sql()
-            await conn.execute(create_table_sql)
-            print("✅ 'swaps' table created successfully.")
-        except Exception as e:
-            print(f"❌ Failed to create 'swaps' table: {e}")
-        finally:
-            await conn.close()
-
-    asyncio.run(run())
-
-
-if __name__ == "__main__":
-    main()
+    """)
