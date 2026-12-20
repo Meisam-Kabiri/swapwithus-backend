@@ -223,3 +223,16 @@ async def test_a_review_with_its_writer_still_there_is_not_marked_deleted(create
     listed = (await call("get", f"/api/reviews/user/{b}", b)).json()["reviews"]
 
     assert listed[0]["reviewerDeleted"] is False and listed[0]["reviewerUid"] == a
+
+
+async def test_visitors_who_are_not_signed_in_can_read_reviews(create_db_pool):
+    a, b, chain_id = await completed_swap(create_db_pool)
+    await call("post", "/api/reviews", a, json=review(chain_id, b, rating=5, comment="Great swap"))
+
+    response = await call("get", f"/api/reviews/user/{b}")  # no login
+    writing = await call("post", "/api/reviews", json=review(chain_id, b, rating=1))  # still needs a login
+
+    assert response.status_code == 200, response.text
+    assert [r["comment"] for r in response.json()["reviews"]] == ["Great swap"]
+    assert response.json()["stats"]["total_reviews"] == 1
+    assert writing.status_code in (401, 403)

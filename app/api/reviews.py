@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
-from app.middleware.auth import extract_firebase_user_uid
+from app.middleware.auth import extract_firebase_user_uid, get_optional_firebase_uid
 from app.middleware.rate_limit import limiter
 from app.models.swap import ReviewCreate, ReviewUpdate
 from app.services.listing_privacy import first_name_only
@@ -166,11 +166,11 @@ async def create_review(
 async def get_user_reviews(
     request: Request,
     user_uid: str,
-    _uid: str = Depends(extract_firebase_user_uid),  # Verify authenticated
+    _viewer: str | None = Depends(get_optional_firebase_uid),  # public: visitors see reviews too
 ):
     """
-    Get all reviews for a specific user (reviews they received).
-    Also returns user stats.
+    Get all reviews for a specific user (reviews they received), and their stats.
+    Public, like the rest of the profile: writers are shown by first name only.
     """
     try:
         async with get_pool_from_request(request).acquire() as conn:
