@@ -115,7 +115,8 @@ async def delete_user_rows(conn, uid: str) -> dict | None:
 
         # Other people's favourites of this user's listings (no foreign key to cascade)
         await conn.execute(f"DELETE FROM favorites WHERE listing_id IN ({OWN_LISTING_IDS_SQL})", uid)
-        # CASCADE removes their listings, photos, favourites, wishlists, swap legs, reviews, reports
+        # CASCADE removes their listings, photos, favourites, wishlists, swap legs, reports and the
+        # reviews about them; reviews they wrote stay, with reviewer_uid emptied (SET NULL)
         await conn.execute("DELETE FROM users WHERE owner_firebase_uid = $1", uid)
 
     return {"listings": listings, "photos": len(photo_urls), "photo_urls": photo_urls}

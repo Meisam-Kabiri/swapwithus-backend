@@ -203,6 +203,8 @@ async def get_user_reviews(
                     "timelinessRating": row["timeliness_rating"],
                     "comment": row["comment"],
                     "reviewerName": first_name_only(row["reviewer_name"]),
+                    # The writer deleted their account: the review stays, shown as "Deleted user"
+                    "reviewerDeleted": row["reviewer_uid"] is None,
                     "createdAt": row["created_at"].isoformat(),
                     "updatedAt": row["updated_at"].isoformat(),
                 }

@@ -190,3 +190,36 @@ async def test_reporting_something_that_does_not_exist_is_404(create_db_pool, ta
     for missing in ("00000000-0000-0000-0000-000000000000", "not-an-id"):
         response = await call("post", "/api/reports", reporter, json={**REPORT, target: missing})
         assert response.status_code == 404, response.text
+
+
+# ---------- reviews after an account is deleted ----------
+
+async def test_reviews_a_deleted_user_wrote_stay_and_reviews_about_them_go(create_db_pool):
+    from app.services.account_data import delete_user_rows
+
+    writer, other, chain_id = await completed_swap(create_db_pool)
+    assert (await call("post", "/api/reviews", writer, json=review(chain_id, other, rating=5, comment="Great swap"))).status_code == 201
+    assert (await call("post", "/api/reviews", other, json=review(chain_id, writer, rating=4))).status_code == 201
+
+    async with create_db_pool.acquire() as conn:
+        await delete_user_rows(conn, writer)
+
+    kept = (await call("get", f"/api/reviews/user/{other}", other)).json()["reviews"]
+    about_writer = await create_db_pool.fetchval("SELECT COUNT(*) FROM reviews WHERE reviewee_uid = $1", writer)
+    profile = (await call("get", f"/api/users/{other}", other)).json()
+
+    assert len(kept) == 1
+    assert kept[0]["comment"] == "Great swap" and kept[0]["rating"] == 5
+    assert kept[0]["reviewerDeleted"] is True
+    assert kept[0]["reviewerUid"] is None and kept[0]["reviewerName"] is None
+    assert about_writer == 0  # the review about the deleted user went with them
+    assert profile["totalReviews"] == 1 and profile["averageRating"] == 5.0
+
+
+async def test_a_review_with_its_writer_still_there_is_not_marked_deleted(create_db_pool):
+    a, b, chain_id = await completed_swap(create_db_pool)
+    await call("post", "/api/reviews", a, json=review(chain_id, b, rating=4))
+
+    listed = (await call("get", f"/api/reviews/user/{b}", b)).json()["reviews"]
+
+    assert listed[0]["reviewerDeleted"] is False and listed[0]["reviewerUid"] == a

@@ -13,7 +13,9 @@ def create_reviews_table_sql():
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
       -- Who is reviewing whom
-      reviewer_uid VARCHAR(128) NOT NULL REFERENCES users(owner_firebase_uid) ON DELETE CASCADE,
+      -- Empty when the writer deleted their account: the review stays, shown as "Deleted user"
+      -- (migration d7e8f9a0b1c2)
+      reviewer_uid VARCHAR(128) REFERENCES users(owner_firebase_uid) ON DELETE SET NULL,
       reviewee_uid VARCHAR(128) NOT NULL REFERENCES users(owner_firebase_uid) ON DELETE CASCADE,
 
       -- Associated swap (ensures review is from completed swap)
