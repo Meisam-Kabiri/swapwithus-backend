@@ -21,7 +21,6 @@ import asyncio
 import json
 import logging
 import os
-import time
 
 from firebase_admin import auth as firebase_auth
 
@@ -43,12 +42,6 @@ def not_from_banned_owner_sql(alias: str) -> str:
 
 BANNED_SWAP_REASON = "One of the people in this swap can no longer use SwapWithUs"
 
-# Ban checks run on every logged-in request, so results are cached briefly. Banning or
-# unbanning clears the cache in this server process; other processes catch up within this time.
-BAN_CACHE_SECONDS = 30
-_ban_cache: dict[str, tuple[bool, float]] = {}
-
-
 def owner_uids() -> set[str]:
     return {uid.strip() for uid in os.getenv("SWAPWITHUS_OWNER_UIDS", "").split(",") if uid.strip()}
 
@@ -57,21 +50,22 @@ def is_owner(uid: str) -> bool:
     return uid in owner_uids()
 
 
-def forget_ban_status(uid: str) -> None:
-    _ban_cache.pop(uid, None)
-
-
 async def is_banned(conn, uid: str) -> bool:
     """True if the user is banned right now. Clears a temporary ban that has run out."""
-    cached = _ban_cache.get(uid)
-    if cached and cached[1] > time.monotonic():
-        return cached[0]
+    return await account_block(conn, uid) == "banned"
 
+
+async def account_block(conn, uid: str) -> str | None:
+    """Why this user can't act: "deleted" (account closed), "banned", or None.
+
+    Clears a temporary ban that has run out. Checked in the database on every request.
+    """
     row = await conn.fetchrow(
-        f"SELECT u.is_banned, ({ACTIVE_BAN_SQL}) AS active FROM users u WHERE u.owner_firebase_uid = $1",
+        f"SELECT u.is_banned, ({ACTIVE_BAN_SQL}) AS active, u.deleted_at IS NOT NULL AS closed"
+        " FROM users u WHERE u.owner_firebase_uid = $1",
         uid,
     )
-    banned = bool(row and row["active"])
+    block = "deleted" if row and row["closed"] else "banned" if row and row["active"] else None
     if row and row["is_banned"] and not row["active"]:
         # a temporary ban ran out: lift it
         await conn.execute(
@@ -79,8 +73,7 @@ async def is_banned(conn, uid: str) -> bool:
             " WHERE owner_firebase_uid = $1",
             uid,
         )
-    _ban_cache[uid] = (banned, time.monotonic() + BAN_CACHE_SECONDS)
-    return banned
+    return block
 
 
 async def log_admin_action(
@@ -155,7 +148,6 @@ async def ban_user(conn, target_uid: str, admin_uid: str, reason: str, duration_
             conn, admin_uid, "ban_user", "user", target_uid, reason,
             {"duration_days": duration_days, "cancelled_swaps": [str(r["chain_id"]) for r in cancelled]},
         )
-    forget_ban_status(target_uid)
 
     # Sign them out everywhere; a permanent ban also disables the account
     signed_out = await _firebase(firebase_auth.revoke_refresh_tokens, target_uid)
@@ -180,5 +172,4 @@ async def unban_user(conn, target_uid: str, admin_uid: str, reason: str | None =
             target_uid,
         )
         await log_admin_action(conn, admin_uid, "unban_user", "user", target_uid, reason)
-    forget_ban_status(target_uid)
     await _firebase(firebase_auth.update_user, target_uid, disabled=False)

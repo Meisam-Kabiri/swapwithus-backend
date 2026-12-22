@@ -18,7 +18,7 @@ async def test_create_homes_table(create_db_pool):
 async def test_create_users_table(create_db_pool):
     async with create_db_pool.acquire() as conn:
         result = await conn.execute(create_users_table_sql())
-        assert result == "CREATE TABLE"
+        assert result == "CREATE INDEX"  # the table, then its indexes
 
 
 async def test_create_images_table(create_db_pool):

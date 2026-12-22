@@ -18,7 +18,8 @@ def create_users_table_sql():
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
       owner_firebase_uid VARCHAR(128) PRIMARY KEY,
-      email VARCHAR(255) NOT NULL UNIQUE,
+      -- unique among open accounts only (index users_email_open_key below), so someone can sign up again
+      email VARCHAR(255) NOT NULL,
       name VARCHAR(200),
       profile_image VARCHAR(500),
 
@@ -49,8 +50,15 @@ def create_users_table_sql():
       last_active TIMESTAMPTZ,
 
       -- Languages they speak: ISO 639-1 codes such as {en,fi,fa} (allowed codes: LANGUAGE_CODES)
-      languages TEXT[] NOT NULL DEFAULT '{}'
+      languages TEXT[] NOT NULL DEFAULT '{}',
+
+      -- Set when the account is deleted: the record is kept hidden, and deleted for good by hand
+      -- within 2 years (migration e8f9a0b1c2d3)
+      deleted_at TIMESTAMPTZ
   );
+
+  CREATE UNIQUE INDEX IF NOT EXISTS users_email_open_key ON users (email) WHERE deleted_at IS NULL;
+  CREATE INDEX IF NOT EXISTS idx_users_deleted_at ON users (deleted_at) WHERE deleted_at IS NOT NULL;
 
 
     """

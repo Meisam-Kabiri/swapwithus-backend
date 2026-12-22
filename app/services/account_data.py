@@ -1,9 +1,15 @@
 """
-Everything we hold about one user: export it (right of access and portability) and delete it.
+Everything we hold about one user: export it (right of access and portability), close the account
+when it's deleted, and delete it for good after the keep period.
 
 Used by "Delete my account" (DELETE /api/users/me) and by the admin endpoints
 (GET /api/admin/users/{id}/export, POST /api/admin/users/{id}/delete), so both always cover
 the same data. Table names come from fixed lists below, never from a request.
+
+Deleting an account closes it (close_account): what other people saw of them goes (listings,
+photos, favourites, wishlists, open swaps; chats in chat_cleanup.py), and the record is kept hidden
+(users.deleted_at) with their name, email, phone, reviews, reports, bans and finished swaps, so fraud
+can be recognised. Deleting it for good (within 2 years, as the privacy policy says) is done by hand.
 """
 
 import asyncio
@@ -97,15 +103,23 @@ async def export_user_data(conn, uid: str) -> dict | None:
     return jsonable_encoder(data)
 
 
-async def delete_user_rows(conn, uid: str) -> dict | None:
-    """Delete the user and everything linked to them in Postgres, in one transaction.
+CLOSED_ACCOUNT_CANCEL_REASON = "The other member deleted their account"
 
-    Returns what was deleted, including the photo URLs the caller must remove from storage
-    afterwards, or None if there's no such user. Firestore chats are not touched here.
+
+async def close_account(conn, uid: str) -> dict | None:
+    """Close a deleted account in one transaction: remove what others saw, keep the record hidden.
+
+    Removed: listings, listing photos (rows; the caller deletes the files from storage with the
+    returned URLs), favourites (theirs and others' of their listings), wishlists and their matches,
+    profile photo and social links. Open swaps are cancelled.
+    Kept, hidden (up to 2 years): name, email, phone, reviews they wrote and received,
+    reports, bans, finished swaps. Firestore chats are not touched here (chat_cleanup.py).
+
+    Returns what was removed, or None if there's no open account with this id.
     """
     async with conn.transaction():
         if not await conn.fetchval(
-            "SELECT 1 FROM users WHERE owner_firebase_uid = $1 FOR UPDATE", uid
+            "SELECT 1 FROM users WHERE owner_firebase_uid = $1 AND deleted_at IS NULL FOR UPDATE", uid
         ):
             return None
         photo_urls = [r["public_url"] for r in await conn.fetch(
@@ -113,10 +127,42 @@ async def delete_user_rows(conn, uid: str) -> dict | None:
         )]
         listings = await conn.fetchval(f"SELECT COUNT(*) FROM ({OWN_LISTING_IDS_SQL}) l", uid)
 
-        # Other people's favourites of this user's listings (no foreign key to cascade)
+        # Other people's favourites and wishlist matches of their listings (no foreign key)
         await conn.execute(f"DELETE FROM favorites WHERE listing_id IN ({OWN_LISTING_IDS_SQL})", uid)
-        # CASCADE removes their listings, photos, favourites, wishlists, swap legs, reports and the
-        # reviews about them; reviews they wrote stay, with reviewer_uid emptied (SET NULL)
-        await conn.execute("DELETE FROM users WHERE owner_firebase_uid = $1", uid)
+        await conn.execute(
+            "DELETE FROM wishlist_matches WHERE giver_firebase_uid = $1 OR wanter_firebase_uid = $1", uid
+        )
+        for table in ("favorites", "wishlists", "images", *LISTING_CATEGORIES):
+            await conn.execute(f"DELETE FROM {table} WHERE owner_firebase_uid = $1", uid)
 
-    return {"listings": listings, "photos": len(photo_urls), "photo_urls": photo_urls}
+        cancelled = await conn.fetchval(
+            """
+            WITH cancelled AS (
+                UPDATE swap_chains
+                SET status = 'cancelled', cancelled_at = NOW(), cancelled_by = $1, cancel_reason = $2,
+                    updated_at = NOW()
+                WHERE status IN ('pending', 'accepted')
+                  AND chain_id IN (SELECT chain_id FROM swap_legs WHERE from_user = $1 OR to_user = $1)
+                RETURNING 1
+            )
+            SELECT COUNT(*) FROM cancelled
+            """,
+            uid, CLOSED_ACCOUNT_CANCEL_REASON,
+        )
+        await conn.execute(
+            """
+            UPDATE users
+            SET deleted_at = NOW(), updated_at = NOW(), profile_image = NULL,
+                linkedin_url = NULL, instagram_id = NULL, facebook_id = NULL
+            WHERE owner_firebase_uid = $1
+            """,
+            uid,
+        )
+
+    return {
+        "listings": listings,
+        "photos": len(photo_urls),
+        "photo_urls": photo_urls,
+        "swaps_cancelled": cancelled,
+    }
+

@@ -8,7 +8,7 @@ scripts/data/build_city_list.py. It's read straight from the file, not loaded in
 import re
 import sqlite3
 import unicodedata
-from functools import cache
+from contextlib import closing
 from pathlib import Path
 
 from app.data.countries import COUNTRY_CODES
@@ -28,10 +28,10 @@ def fold(text: str) -> str:
     return " ".join(text.split())
 
 
-@cache
-def _db() -> sqlite3.Connection:
-    # Read-only. One connection, shared: the app only ever reads it
-    return sqlite3.connect(f"file:{CITIES_FILE}?mode=ro", uri=True, check_same_thread=False)
+def _query(sql: str, params: tuple) -> list[tuple]:
+    """Run a read-only query on the city list. Opens the file for each query and closes it."""
+    with closing(sqlite3.connect(f"file:{CITIES_FILE}?mode=ro", uri=True)) as db:
+        return db.execute(sql, params).fetchall()
 
 
 def country_code(country: str) -> str | None:
@@ -53,14 +53,14 @@ def city_name(code: str, city: str) -> str | None:
     bigger place wins. A country with no cities in the list (Antarctica, small islands) can't
     be checked, so its city is kept as typed.
     """
-    found = _db().execute(
+    found = _query(
         "SELECT name FROM cities WHERE country = ? AND folded = ? "
         "ORDER BY is_main DESC, population DESC LIMIT 1",
         (code, fold(city)),
-    ).fetchone()
+    )
     if found:
-        return found[0]
-    has_cities = _db().execute("SELECT 1 FROM cities WHERE country = ? LIMIT 1", (code,)).fetchone()
+        return found[0][0]
+    has_cities = _query("SELECT 1 FROM cities WHERE country = ? LIMIT 1", (code,))
     return None if has_cities else (" ".join(city.split()) or None)
 
 
@@ -74,20 +74,20 @@ def suggest_cities(code: str, typed: str, limit: int = 10) -> list[str]:
     """
     typed = fold(typed)
     if not typed:
-        rows = _db().execute(
+        rows = _query(
             "SELECT name FROM cities WHERE country = ? AND is_main = 1 "
             "GROUP BY name ORDER BY MAX(population) DESC LIMIT ?",
             (code, limit),
-        ).fetchall()
+        )
         return [name for (name,) in rows]
-    rows = _db().execute(
+    rows = _query(
         # folded >= 'zur' AND folded < 'zur' + highest character = "starts with zur", using the index
         "SELECT name FROM cities "
         "WHERE country = ? AND folded >= ? AND folded < ? "
         "GROUP BY name "
         "ORDER BY MAX(folded = ?) DESC, MAX(population * (1 + 9 * is_main)) DESC LIMIT ?",
         (code, typed, typed + "\U0010ffff", typed, limit),
-    ).fetchall()
+    )
     return [name for (name,) in rows]
 
 

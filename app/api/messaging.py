@@ -112,7 +112,7 @@ async def recipient_must_exist(request: Request, data: CreateConversationRequest
     """You can only message an existing account (not a deleted one, not a made-up id)."""
     async with get_pool_from_request(request).acquire() as conn:
         exists = await conn.fetchval(
-            "SELECT 1 FROM users WHERE owner_firebase_uid = $1", data.recipient_uid
+            "SELECT 1 FROM users WHERE owner_firebase_uid = $1 AND deleted_at IS NULL", data.recipient_uid
         )
     if not exists:
         raise HTTPException(status_code=404, detail="User not found")

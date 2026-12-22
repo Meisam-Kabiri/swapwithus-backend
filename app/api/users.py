@@ -12,7 +12,7 @@ from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_fi
                                  get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
 from app.models.user import UserCreate, UserUpdate
-from app.services.account_data import delete_user_rows
+from app.services.account_data import close_account
 from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.gcp_image_service import delete_all_images_from_storage
 from app.services.listing_privacy import can_view_full_identity, first_name_only
@@ -121,7 +121,8 @@ async def get_user_data(
     async with get_pool_from_request(request).acquire() as conn:
         # Get basic user info
         user_row = await conn.fetchrow(
-            "SELECT owner_firebase_uid, name, profile_image, languages FROM users WHERE owner_firebase_uid = $1",
+            "SELECT owner_firebase_uid, name, profile_image, languages FROM users"
+            " WHERE owner_firebase_uid = $1 AND deleted_at IS NULL",  # a deleted account has no profile
             uid
         )
         if not user_row:
@@ -281,11 +282,20 @@ async def delete_my_account(
     request: Request,
     uid: str = Depends(extract_firebase_user_uid),
 ):
-    """Delete the logged-in user's account. UID is extracted from Firebase token."""
+    """Delete the logged-in user's account (UID from the Firebase token).
+
+    The account is closed, not erased: listings, photos, favourites, wishlists and open swaps go,
+    chats close, and the record is kept hidden (see account_data.py).
+    The frontend deletes the Firebase login afterwards. Calling it again is harmless.
+    """
     try:
         async with get_pool_from_request(request).acquire() as conn:
-            if not await conn.fetchval("SELECT 1 FROM users WHERE owner_firebase_uid = $1", uid):
-                logger.info(f"User {uid} not in database, skipping deletion")
+            # None: no account row (sign-up never finished); False: already deleted (e.g. a retry)
+            is_open = await conn.fetchval(
+                "SELECT deleted_at IS NULL FROM users WHERE owner_firebase_uid = $1", uid
+            )
+            if not is_open:
+                logger.info(f"User {uid} not in database or already deleted, nothing to do")
                 return JSONResponse(
                     status_code=200,
                     content={"message": "User not in database but deleted successfully"},
@@ -300,7 +310,7 @@ async def delete_my_account(
                     status_code=503, detail="Couldn't delete your account. Please try again."
                 )
 
-            deleted = await delete_user_rows(conn, uid)
+            deleted = await close_account(conn, uid)
             if deleted is None:  # deleted at the same moment by another request
                 raise HTTPException(status_code=404, detail="User not found")
 

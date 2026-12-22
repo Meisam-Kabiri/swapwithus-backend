@@ -174,13 +174,19 @@ async def get_user_reviews(
     """
     try:
         async with get_pool_from_request(request).acquire() as conn:
-            # Get reviews
+            # A deleted account has no profile: the reviews about it are kept hidden (fraud history)
+            if await conn.fetchval(
+                "SELECT deleted_at IS NOT NULL FROM users WHERE owner_firebase_uid = $1", user_uid
+            ):
+                raise HTTPException(status_code=404, detail="User not found")
+
             reviews_rows = await conn.fetch(
                 """
                 SELECT r.review_id, r.created_at, r.updated_at, r.reviewer_uid, r.reviewee_uid,
                        r.swap_id, r.kind, r.rating, r.communication_rating, r.item_condition_rating,
                        r.timeliness_rating, r.comment,
-                       u.name as reviewer_name
+                       u.name as reviewer_name,
+                       (r.reviewer_uid IS NULL OR u.deleted_at IS NOT NULL) AS reviewer_deleted
                 FROM reviews r
                 LEFT JOIN users u ON r.reviewer_uid = u.owner_firebase_uid
                 WHERE r.reviewee_uid = $1
@@ -191,20 +197,21 @@ async def get_user_reviews(
 
             reviews = []
             for row in reviews_rows:
+                # The writer deleted their account: the review stays, shown as "Deleted user"
+                gone = row["reviewer_deleted"]
                 review_dict = {
                     "reviewId": str(row["review_id"]),
                     "swapId": str(row["swap_id"]),
                     "kind": row["kind"],  # "review" or "thanks"
-                    "reviewerUid": row["reviewer_uid"],
+                    "reviewerUid": None if gone else row["reviewer_uid"],
                     "revieweeUid": row["reviewee_uid"],
                     "rating": row["rating"],
                     "communicationRating": row["communication_rating"],
                     "itemConditionRating": row["item_condition_rating"],
                     "timelinessRating": row["timeliness_rating"],
                     "comment": row["comment"],
-                    "reviewerName": first_name_only(row["reviewer_name"]),
-                    # The writer deleted their account: the review stays, shown as "Deleted user"
-                    "reviewerDeleted": row["reviewer_uid"] is None,
+                    "reviewerName": None if gone else first_name_only(row["reviewer_name"]),
+                    "reviewerDeleted": gone,
                     "createdAt": row["created_at"].isoformat(),
                     "updatedAt": row["updated_at"].isoformat(),
                 }
@@ -232,6 +239,8 @@ async def get_user_reviews(
 
             return JSONResponse(status_code=200, content={"reviews": reviews, "stats": stats})
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching reviews for user {user_uid}: {type(e).__name__}: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch reviews. Please try again.")
@@ -253,7 +262,7 @@ async def get_my_reviews(
                 SELECT r.review_id, r.created_at, r.updated_at, r.reviewer_uid, r.reviewee_uid,
                        r.swap_id, r.kind, r.rating, r.communication_rating, r.item_condition_rating,
                        r.timeliness_rating, r.comment,
-                       u.name as reviewee_name
+                       u.name as reviewee_name, u.deleted_at IS NOT NULL AS reviewee_deleted
                 FROM reviews r
                 LEFT JOIN users u ON r.reviewee_uid = u.owner_firebase_uid
                 WHERE r.reviewer_uid = $1
@@ -275,7 +284,9 @@ async def get_my_reviews(
                     "itemConditionRating": row["item_condition_rating"],
                     "timelinessRating": row["timeliness_rating"],
                     "comment": row["comment"],
-                    "revieweeName": row["reviewee_name"],
+                    # the person reviewed deleted their account: no name or profile to show
+                    "revieweeName": None if row["reviewee_deleted"] else row["reviewee_name"],
+                    "revieweeDeleted": bool(row["reviewee_deleted"]),
                     "createdAt": row["created_at"].isoformat(),
                     "updatedAt": row["updated_at"].isoformat(),
                 }

@@ -39,7 +39,8 @@ router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(verify
 
 SwapStatus = Literal["pending", "accepted", "completed", "cancelled"]
 ReportStatus = Literal["pending", "in_review", "resolved", "dismissed", "all"]
-UserStatus = Literal["all", "active", "banned", "admin"]
+# "all", "active", "banned" and "admin" are open accounts; "deleted" lists closed ones (kept 2 years)
+UserStatus = Literal["all", "active", "banned", "admin", "deleted"]
 ListingStatusFilter = Literal["all", "draft", "published", "paused", "swapped", "given", "lent", "removed"]
 
 # Allowlist: the only sort columns users can be ordered by (never interpolate request values)
@@ -134,11 +135,12 @@ async def get_dashboard_stats(
     """Overview counts for users, listings, swaps and reports."""
     users = await conn.fetchrow(
         f"""
-        SELECT COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE NOT ({moderation.ACTIVE_BAN_SQL})) AS active,
-               COUNT(*) FILTER (WHERE {moderation.ACTIVE_BAN_SQL}) AS banned,
-               COUNT(*) FILTER (WHERE u.created_at > NOW() - INTERVAL '7 days') AS new_7d,
-               COUNT(*) FILTER (WHERE u.created_at > NOW() - INTERVAL '30 days') AS new_30d
+        SELECT COUNT(*) FILTER (WHERE u.deleted_at IS NULL) AS total,
+               COUNT(*) FILTER (WHERE u.deleted_at IS NULL AND NOT ({moderation.ACTIVE_BAN_SQL})) AS active,
+               COUNT(*) FILTER (WHERE u.deleted_at IS NULL AND {moderation.ACTIVE_BAN_SQL}) AS banned,
+               COUNT(*) FILTER (WHERE u.deleted_at IS NOT NULL) AS deleted,
+               COUNT(*) FILTER (WHERE u.deleted_at IS NULL AND u.created_at > NOW() - INTERVAL '7 days') AS new_7d,
+               COUNT(*) FILTER (WHERE u.deleted_at IS NULL AND u.created_at > NOW() - INTERVAL '30 days') AS new_30d
         FROM users u
         """
     )
@@ -157,6 +159,7 @@ async def get_dashboard_stats(
         total_users=users["total"],
         active_users=users["active"],
         banned_users=users["banned"],
+        deleted_users=users["deleted"],
         total_listings=await conn.fetchval(_sum_over_categories()) or 0,
         active_listings=await conn.fetchval(_sum_over_categories("WHERE status = 'published'")) or 0,
         total_swaps=swaps["total"],
@@ -190,7 +193,7 @@ async def get_users(
     conn: asyncpg.Connection = Depends(get_db_conn),
 ):
     """Paginated users, with search (email or name), status filter and sorting."""
-    conditions, params = [], []
+    conditions, params = ["u.deleted_at IS NOT NULL" if status == "deleted" else "u.deleted_at IS NULL"], []
     if search:
         params.append(_like_pattern(search))
         conditions.append(f"(u.email ILIKE ${len(params)} ESCAPE '\\' OR u.name ILIKE ${len(params)} ESCAPE '\\')")
@@ -200,7 +203,7 @@ async def get_users(
         conditions.append(f"NOT ({moderation.ACTIVE_BAN_SQL})")
     elif status == "admin":
         conditions.append("u.is_admin = TRUE")
-    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    where = "WHERE " + " AND ".join(conditions)
 
     total = await conn.fetchval(f"SELECT COUNT(*) FROM users u {where}", *params)
     order = f"{_USER_SORT_FIELDS[sort_by]} {sort_order.upper()}"  # both from allowlists
@@ -208,7 +211,7 @@ async def get_users(
         f"""
         SELECT u.owner_firebase_uid, u.email, u.name AS display_name, u.trust_score,
                ({moderation.ACTIVE_BAN_SQL}) AS is_banned, COALESCE(u.is_admin, FALSE) AS is_admin,
-               u.ban_reason, u.banned_at, u.created_at, u.last_active,
+               u.ban_reason, u.banned_at, u.created_at, u.last_active, u.deleted_at,
                {_USER_SWAPS_SQL},
                {_USER_LISTINGS_SQL}
         FROM users u
@@ -239,7 +242,7 @@ async def get_user_details(
         f"""
         SELECT u.owner_firebase_uid, u.email, u.name AS display_name, u.trust_score,
                ({moderation.ACTIVE_BAN_SQL}) AS is_banned, COALESCE(u.is_admin, FALSE) AS is_admin,
-               u.ban_reason, u.banned_at, u.ban_duration_days, u.created_at, u.last_active,
+               u.ban_reason, u.banned_at, u.ban_duration_days, u.created_at, u.last_active, u.deleted_at,
                {_USER_SWAPS_SQL},
                {_USER_LISTINGS_SQL}
         FROM users u WHERE u.owner_firebase_uid = $1
@@ -362,17 +365,23 @@ async def delete_user(
     conn: asyncpg.Connection = Depends(get_db_conn),
 ):
     """
-    Delete a user completely, the same as "Delete my account" (for example someone under 18,
-    or a deletion request by email): database rows, listing photos and the login.
+    Delete a user, the same as "Delete my account" (for example someone under 18, or a deletion
+    request by email): listings, photos, open swaps and the login go, chats close, and the record
+    is kept hidden for 2 years (account_data.close_account), then deleted for good.
     Admins and owners can't be deleted here (remove the admin rights first), nor yourself.
     """
     if user_id == admin_uid:
         raise HTTPException(status_code=403, detail="Use Delete account to delete yourself")
     if moderation.is_owner(user_id):
         raise HTTPException(status_code=403, detail="Owner accounts can't be deleted")
-    is_admin = await conn.fetchval("SELECT is_admin FROM users WHERE owner_firebase_uid = $1", user_id)
-    if is_admin is None:
+    target = await conn.fetchrow(
+        "SELECT is_admin, deleted_at FROM users WHERE owner_firebase_uid = $1", user_id
+    )
+    if target is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if target["deleted_at"] is not None:
+        raise HTTPException(status_code=409, detail="This account is already deleted")
+    is_admin = target["is_admin"]
     if is_admin:
         raise HTTPException(status_code=403, detail="Admins can't be deleted; remove their admin rights first")
 
@@ -384,7 +393,7 @@ async def delete_user(
         raise HTTPException(status_code=503, detail="Couldn't close the user's chats. Nothing was deleted; please try again.")
 
     async with conn.transaction():  # the deletion and its audit log entry together
-        deleted = await account_data.delete_user_rows(conn, user_id)
+        deleted = await account_data.close_account(conn, user_id)
         if deleted is None:
             raise HTTPException(status_code=404, detail="User not found")
         photo_urls = deleted.pop("photo_urls")
@@ -399,6 +408,7 @@ async def delete_user(
         "deleted_user_id": user_id,
         "deleted_listings": deleted["listings"],
         "deleted_photos": deleted["photos"],
+        "swaps_cancelled": deleted["swaps_cancelled"],
         "photos_removed_from_storage": bool(photos_removed),
         "login_deleted": login_deleted,
         **chats,
@@ -416,9 +426,12 @@ async def _set_admin(conn, admin_uid: str, user_id: str, make_admin: bool) -> No
 
     async with conn.transaction():
         user = await conn.fetchrow(
-            "SELECT COALESCE(is_admin, FALSE) AS is_admin FROM users WHERE owner_firebase_uid = $1 FOR UPDATE",
+            "SELECT COALESCE(is_admin, FALSE) AS is_admin, deleted_at FROM users"
+            " WHERE owner_firebase_uid = $1 FOR UPDATE",
             user_id,
         )
+        if user and make_admin and user["deleted_at"] is not None:
+            raise HTTPException(status_code=409, detail="This account is deleted")
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
         if make_admin:

@@ -7,7 +7,7 @@ from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
 
 from app.logging_config import set_log_user
-from app.services.moderation import is_banned
+from app.services.moderation import account_block
 
 # A banned user may still delete their account (their right to erasure)
 _ALLOWED_WHILE_BANNED = {("DELETE", "/api/users/me")}
@@ -64,8 +64,12 @@ async def _refuse_banned_user(request: Request, uid: str) -> None:
         # No database at all means nothing works anyway; never let a request through unchecked
         raise HTTPException(status_code=503, detail="Service unavailable")
     async with pool.acquire() as conn:
-        if await is_banned(conn, uid):
-            raise HTTPException(status_code=403, detail="Your account has been suspended")
+        block = await account_block(conn, uid)
+    if block == "deleted":
+        # A login token stays valid up to an hour after the account is deleted
+        raise HTTPException(status_code=401, detail="This account has been deleted")
+    if block == "banned":
+        raise HTTPException(status_code=403, detail="Your account has been suspended")
 
 
 async def extract_firebase_user_uid(request: Request) -> str:

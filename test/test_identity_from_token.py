@@ -121,9 +121,9 @@ async def test_delete_me_only_deletes_the_logged_in_user(create_db_pool):
             response = await c.delete("/api/users/me")
 
     assert response.status_code == 200, response.text
-    saved = "SELECT 1 FROM users WHERE owner_firebase_uid = $1"
-    assert await create_db_pool.fetchval(saved, me) is None
-    assert await create_db_pool.fetchval(saved, other) == 1
+    closed = "SELECT deleted_at IS NOT NULL FROM users WHERE owner_firebase_uid = $1"
+    assert await create_db_pool.fetchval(closed, me) is True  # closed, the record kept hidden
+    assert await create_db_pool.fetchval(closed, other) is False
 
 
 @pytest.mark.parametrize("method", ["delete", "patch"])

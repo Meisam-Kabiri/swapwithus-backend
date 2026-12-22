@@ -194,26 +194,32 @@ async def test_reporting_something_that_does_not_exist_is_404(create_db_pool, ta
 
 # ---------- reviews after an account is deleted ----------
 
-async def test_reviews_a_deleted_user_wrote_stay_and_reviews_about_them_go(create_db_pool):
-    from app.services.account_data import delete_user_rows
+async def test_reviews_of_a_deleted_user_are_kept_their_own_profile_is_hidden(create_db_pool):
+    from app.services.account_data import close_account
 
     writer, other, chain_id = await completed_swap(create_db_pool)
     assert (await call("post", "/api/reviews", writer, json=review(chain_id, other, rating=5, comment="Great swap"))).status_code == 201
-    assert (await call("post", "/api/reviews", other, json=review(chain_id, writer, rating=4))).status_code == 201
+    assert (await call("post", "/api/reviews", other, json=review(chain_id, writer, rating=2, comment="Never showed up"))).status_code == 201
 
     async with create_db_pool.acquire() as conn:
-        await delete_user_rows(conn, writer)
+        await close_account(conn, writer)
 
     kept = (await call("get", f"/api/reviews/user/{other}", other)).json()["reviews"]
     about_writer = await create_db_pool.fetchval("SELECT COUNT(*) FROM reviews WHERE reviewee_uid = $1", writer)
+    writers_page = await call("get", f"/api/reviews/user/{writer}", other)
+    written_by_other = (await call("get", "/api/reviews/my-reviews", other)).json()["reviews"]
     profile = (await call("get", f"/api/users/{other}", other)).json()
 
     assert len(kept) == 1
     assert kept[0]["comment"] == "Great swap" and kept[0]["rating"] == 5
     assert kept[0]["reviewerDeleted"] is True
     assert kept[0]["reviewerUid"] is None and kept[0]["reviewerName"] is None
-    assert about_writer == 0  # the review about the deleted user went with them
     assert profile["totalReviews"] == 1 and profile["averageRating"] == 5.0
+    # the review about the deleted user is kept (fraud history) but nobody can see it
+    assert about_writer == 1
+    assert writers_page.status_code == 404
+    assert written_by_other[0]["revieweeDeleted"] is True and written_by_other[0]["revieweeName"] is None
+
 
 
 async def test_a_review_with_its_writer_still_there_is_not_marked_deleted(create_db_pool):

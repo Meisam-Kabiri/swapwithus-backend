@@ -18,6 +18,7 @@ class DashboardStats(BaseModel):
     total_users: int
     active_users: int  # Non-banned users
     banned_users: int
+    deleted_users: int = 0  # deleted accounts still kept (hidden) within the 2-year keep period
     total_listings: int  # Aggregate count from homes, books, caravans, clothes
     active_listings: int  # Count of published listings across all types
     total_swaps: int
@@ -54,6 +55,8 @@ class UserManagement(BaseModel):
     last_active: datetime | None
     # Owner accounts (SWAPWITHUS_OWNER_UIDS) can't be banned or demoted
     is_owner: bool = False
+    # Set when the account was deleted: the record is kept hidden (up to 2 years)
+    deleted_at: datetime | None = None
 
 
 class BanUserRequest(BaseModel):

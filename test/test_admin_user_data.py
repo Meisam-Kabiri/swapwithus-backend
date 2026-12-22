@@ -21,7 +21,6 @@ CHATS = [{"id": "conv1", "participants": ["a", "b"], "messages": [{"id": "m1", "
 def setup(monkeypatch):
     app.state.limiter.enabled = False
     monkeypatch.delenv("SWAPWITHUS_OWNER_UIDS", raising=False)
-    moderation._ban_cache.clear()
     with patch.object(moderation.firebase_auth, "delete_user") as delete_login, \
          patch("app.services.account_data._conversations_of", return_value=CHATS) as chats, \
          patch("app.api.admin.delete_all_images_from_storage", new=AsyncMock(return_value=True)) as storage, \
@@ -29,7 +28,6 @@ def setup(monkeypatch):
                return_value={"chats_closed": 2, "chat_media_deleted": 3}) as close_chats:
         yield {"delete_login": delete_login, "chats": chats, "storage": storage, "close_chats": close_chats}
     app.dependency_overrides.clear()
-    moderation._ban_cache.clear()
 
 
 async def call(method, path, uid, **kwargs):
@@ -132,7 +130,7 @@ async def test_export_fails_rather_than_leaving_out_the_chats(create_db_pool, se
 
 # ---------- delete ----------
 
-async def test_delete_removes_the_user_their_data_photos_and_login(create_db_pool, setup):
+async def test_delete_closes_the_account_removes_their_data_photos_and_login(create_db_pool, setup):
     admin = await add_user(create_db_pool, is_admin=True)
     d = await user_with_data(create_db_pool)
 
@@ -148,13 +146,17 @@ async def test_delete_removes_the_user_their_data_photos_and_login(create_db_poo
         "deleted_user_id": d["user"],
         "deleted_listings": 1,
         "deleted_photos": 1,
+        "swaps_cancelled": 0,
         "photos_removed_from_storage": True,
         "login_deleted": True,
         "chats_closed": 2,
         "chat_media_deleted": 3,
     }
     pool = create_db_pool
-    assert await pool.fetchval("SELECT 1 FROM users WHERE owner_firebase_uid = $1", d["user"]) is None
+    # the account is closed and its record kept hidden (2 years), the rest is gone
+    assert await pool.fetchval(
+        "SELECT deleted_at IS NOT NULL FROM users WHERE owner_firebase_uid = $1", d["user"]
+    ) is True
     assert await pool.fetchval("SELECT 1 FROM books WHERE listing_id = $1", d["book"]) is None
     assert await pool.fetchval("SELECT 1 FROM images WHERE owner_firebase_uid = $1", d["user"]) is None
     # the fan's favourite of the deleted book is gone; the fan and their listing stay

@@ -268,7 +268,9 @@ async def test_delete_my_account_closes_my_chats(create_db_pool, chats):
 
     assert response.status_code == 200, response.text
     assert chats.store["conversations/c_me"]["deleted_participants"] == [me]
-    assert await create_db_pool.fetchval("SELECT 1 FROM users WHERE owner_firebase_uid = $1", me) is None
+    assert await create_db_pool.fetchval(
+        "SELECT deleted_at IS NOT NULL FROM users WHERE owner_firebase_uid = $1", me
+    ) is True  # closed, the record kept hidden
 
 
 async def test_if_the_chats_cannot_be_closed_nothing_is_deleted(create_db_pool, chats):
