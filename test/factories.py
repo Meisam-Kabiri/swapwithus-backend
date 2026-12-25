@@ -14,7 +14,7 @@ from app.models.clothing_listing import ClothingListingCreate, ClothingListingRe
 from app.models.home_listing import HomeListingCreate, HomeListingResponse
 from app.models.other_listing import OtherListingCreate, OtherListingResponse
 from app.models.image import ImageMetadataCollection, ImageMetadataItem
-from app.models.message import CreateConversationRequest, SendMessageRequest, ConversationStatusUpdate
+from app.models.message import CreateConversationRequest, SendMessageRequest
 from app.models.swap import SwapCreate, SwapUpdate
 from app.models.user import UserCreate
 
@@ -298,14 +298,6 @@ class SendMessageRequestFactory(ModelFactory[SendMessageRequest]):
     media_url = None  # Set to None by default since it needs to be a Firebase URL
     media_type = None
 
-
-class ConversationStatusUpdateFactory(ModelFactory[ConversationStatusUpdate]):
-    """Factory for generating fake ConversationStatusUpdate data"""
-
-    __model__ = ConversationStatusUpdate
-    __check_model__ = False  # Suppress deprecation warning
-
-    status = Use(lambda: fake.random_element(elements=["accepted", "declined"]))
 
 
 # ============================================

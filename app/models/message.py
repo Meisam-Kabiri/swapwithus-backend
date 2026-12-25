@@ -83,12 +83,6 @@ class SendMessageRequest(BaseModel):
             raise ValueError("media_type is required when media_url is provided")
 
 
-class ConversationStatusUpdate(BaseModel):
-    model_config = ConfigDict(alias_generator=snake_to_camel, populate_by_name=True)
-
-    status: Annotated[str, Field(pattern="^(accepted|declined)$")]
-
-
 class MediaLinksRequest(BaseModel):
     """Chat file paths (what the messages store) to get fresh links for."""
 

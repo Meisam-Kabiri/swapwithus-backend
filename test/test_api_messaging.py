@@ -486,66 +486,6 @@ async def test_mark_messages_as_read_success(create_db_pool):
 
 
 # ============================================
-# TESTS - UPDATE CONVERSATION STATUS
-# ============================================
-
-
-async def test_update_conversation_status_accept(create_db_pool):
-    """Test accepting a swap request"""
-    await cleanup_firestore()
-    app.state.limiter.enabled = False
-
-    requester_uid = uuid4().hex[:20]
-    recipient_uid = uuid4().hex[:20]
-
-    conv_id = await create_test_conversation(requester_uid, recipient_uid)
-
-    with patch("app.api.messaging.extract_firebase_user_uid", return_value=recipient_uid):
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            response = await client.patch(
-                f"/api/messaging/conversations/{conv_id}/status",
-                json={"status": "accepted"},
-            )
-
-            assert response.status_code == 200
-            assert "accepted" in response.json()["message"]
-
-            # Verify status updated in Firestore
-            conv_doc = db.collection("conversations").document(conv_id).get()
-            assert conv_doc.to_dict()["status"] == "accepted"
-
-
-async def test_update_conversation_status_only_recipient(create_db_pool):
-    """Test that only the recipient (host) can accept/decline"""
-    await cleanup_firestore()
-    app.state.limiter.enabled = False
-
-    requester_uid = uuid4().hex[:20]
-    recipient_uid = uuid4().hex[:20]
-
-    conv_id = await create_test_conversation(requester_uid, recipient_uid)
-
-    # Requester tries to accept (should fail)
-    with patch("app.api.messaging.extract_firebase_user_uid", return_value=requester_uid):
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            response = await client.patch(
-                f"/api/messaging/conversations/{conv_id}/status",
-                json={"status": "accepted"},
-            )
-
-            assert response.status_code == 403
-            assert "host" in response.json()["detail"]
-
-            # Verify status unchanged
-            conv_doc = db.collection("conversations").document(conv_id).get()
-            assert conv_doc.to_dict()["status"] == "pending"
-
-
-# ============================================
 # TESTS - DELETE CONVERSATION
 # ============================================
 

@@ -26,7 +26,6 @@ from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
 from app.services.chat_cleanup import is_closed
 from app.models.message import (
-    ConversationStatusUpdate,
     CreateConversationRequest,
     MediaLinksRequest,
     SendMessageRequest,
@@ -583,50 +582,9 @@ def mark_messages_read(
         raise HTTPException(status_code=500, detail="Failed to mark messages read")
 
 
-@router.patch("/conversations/{conversation_id}/status")
-@limiter.limit("10/minute")
-def update_conversation_status(
-    request: Request,
-    conversation_id: str,
-    data: ConversationStatusUpdate,
-    user_uid: str = Depends(extract_firebase_user_uid),
-):
-    """
-    Accept or decline a swap request.
-
-    Security:
-    - Only the HOST can accept/decline
-    - User UID verified from Firebase token
-    """
-    try:
-        # Get conversation
-        conv_ref = db.collection("conversations").document(conversation_id)
-        conv_doc = conv_ref.get()
-
-        if not conv_doc.exists:
-            raise HTTPException(status_code=404, detail="Conversation not found")
-
-        conv_data = conv_doc.to_dict()
-
-        # Only host can accept/decline
-        if user_uid != conv_data.get("recipient_uid"):
-            raise HTTPException(status_code=403, detail="Only the host can accept/decline")
-        if is_closed(conv_data):
-            raise HTTPException(status_code=403, detail=CONVERSATION_CLOSED)
-
-        # Update status
-        conv_ref.update({"status": data.status})
-
-        logger.info(f"Conversation {conversation_id} status updated to {data.status}")
-        return {"message": f"Swap request {data.status}"}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(
-            f"Error updating conversation status: {type(e).__name__}: {str(e)}", exc_info=True
-        )
-        raise HTTPException(status_code=500, detail="Failed to update status")
+# There is no endpoint to set a chat's status: the swaps write it (app/services/chat_status.py).
+# The old PATCH /conversations/{id}/status let the person asked mark a chat "accepted" with no
+# swap, and that status unlocks the other person's full name, photo and home address.
 
 
 @router.delete("/conversations/{conversation_id}")

@@ -198,6 +198,19 @@ def anna_in_closed_chat(chats):
     return chats
 
 
+@pytest.mark.parametrize("uid", [ANNA, X])
+async def test_nobody_can_set_a_chat_status(chats, uid):
+    """The old PATCH .../status let the person asked mark a chat "accepted" without any swap, and
+    that status reveals the other person's full name, photo and home address. Only swaps set it now."""
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: uid
+    async with client() as c:
+        for method in ("PATCH", "PUT", "POST"):
+            r = await c.request(method, "/api/messaging/conversations/c_anna/status", json={"status": "accepted"})
+            assert r.status_code in (404, 405), (method, r.status_code)
+
+    assert "status" not in chats.store["conversations/c_anna"]
+
+
 async def test_no_new_messages_in_a_closed_chat(anna_in_closed_chat):
     with patch("app.api.messaging.upload_message_media", new=AsyncMock()) as upload:
         async with client() as c:
@@ -209,14 +222,11 @@ async def test_no_new_messages_in_a_closed_chat(anna_in_closed_chat):
     assert len([p for p in anna_in_closed_chat.store if p.startswith("conversations/c_anna/messages/")]) == 3
 
 
-async def test_no_media_links_and_no_status_change_in_a_closed_chat(anna_in_closed_chat):
+async def test_no_media_links_in_a_closed_chat(anna_in_closed_chat):
     async with client() as c:
         links = await c.post("/api/messaging/conversations/c_anna/media-links", json={"refs": ["conversations/c_anna/p.jpg"]})
-        status = await c.patch("/api/messaging/conversations/c_anna/status", json={"status": "accepted"})
 
     assert links.status_code == 403
-    assert status.status_code == 403
-    assert "status" not in anna_in_closed_chat.store["conversations/c_anna"]
 
 
 async def test_open_chats_still_work(chats):
