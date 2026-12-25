@@ -30,8 +30,10 @@ operations open their own transaction so they are atomic.
 import logging
 
 from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES, TEMPORARY_SWAP_CATEGORIES
+from app.services.listing_privacy import first_name_only
 from app.services.moderation import not_from_banned_owner_sql
 from app.services.swap_chain_finder import SwapChain, SwapEdge, find_swap_chains
+from app.utils.cdn_auth import build_cdn_image_url
 
 logger = logging.getLogger(__name__)
 
@@ -515,6 +517,10 @@ async def _chain_detail(conn, chain_id: str) -> dict:
     def iso(v):
         return v.isoformat() if v else None
 
+    # What the swaps page shows: each person's first name and each item's title and cover photo
+    people = await _first_names(conn, {u for leg in legs for u in (leg["from_user"], leg["to_user"])})
+    items = {leg["leg_id"]: await _item_summary(conn, leg["category"], leg["listing_id"]) for leg in legs}
+
     return {
         "chain_id": str(chain["chain_id"]),
         "status": chain["status"],
@@ -539,7 +545,37 @@ async def _chain_detail(conn, chain_id: str) -> dict:
                 "accepted_at": iso(leg["accepted_at"]),
                 "received": leg["received"],
                 "received_at": iso(leg["received_at"]),
+                # first names only; None (and *_deleted true) when that account was deleted
+                "from_name": people.get(leg["from_user"]),
+                "to_name": people.get(leg["to_user"]),
+                "from_deleted": leg["from_user"] not in people,
+                "to_deleted": leg["to_user"] not in people,
+                # None when the listing no longer exists (for example its owner deleted their account)
+                "listing_title": items[leg["leg_id"]]["title"],
+                "listing_image": items[leg["leg_id"]]["image"],
             }
             for leg in legs
         ],
     }
+
+
+async def _first_names(conn, uids: set[str]) -> dict[str, str | None]:
+    """First name of each open account. Deleted or missing accounts are left out."""
+    rows = await conn.fetch(
+        "SELECT owner_firebase_uid, name FROM users WHERE owner_firebase_uid = ANY($1::text[]) AND deleted_at IS NULL",
+        list(uids),
+    )
+    return {r["owner_firebase_uid"]: first_name_only(r["name"]) for r in rows}
+
+
+async def _item_summary(conn, category: str, listing_id) -> dict:
+    """A listing's title and cover photo URL, or None for both if the listing is gone."""
+    if category not in LISTING_CATEGORIES:
+        return {"title": None, "image": None}
+    # category is checked against the allowlist above, so it's safe as a table name
+    title = await conn.fetchval(f"SELECT title FROM {category} WHERE listing_id = $1", listing_id)
+    cover = await conn.fetchval(
+        "SELECT public_url FROM images WHERE listing_id = $1 ORDER BY is_hero DESC, sort_order, created_at LIMIT 1",
+        listing_id,
+    )
+    return {"title": title, "image": build_cdn_image_url(cover, category) if cover else None}

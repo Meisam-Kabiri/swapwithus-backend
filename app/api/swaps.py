@@ -19,6 +19,7 @@ service + the same accept/confirm/cancel endpoints; only their creation differs.
 """
 
 import logging
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -34,6 +35,14 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 router = APIRouter(prefix="/swaps", tags=["swaps"])
+
+
+def _swap_id(chain_id: str) -> str:
+    """A swap id from the URL. Anything that isn't one (e.g. "undefined") is a swap that doesn't exist."""
+    try:
+        return str(UUID(chain_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Swap not found")
 
 
 def _raise_http(e: Exception) -> None:
@@ -177,6 +186,7 @@ async def get_swap(
     uid: str = Depends(extract_firebase_user_uid),
 ):
     """One swap's detail (participants only)."""
+    chain_id = _swap_id(chain_id)
     try:
         async with get_pool_from_request(request).acquire() as conn:
             chain = await svc.get_chain(conn, chain_id, uid)
@@ -197,6 +207,7 @@ async def accept_swap(
     uid: str = Depends(extract_firebase_user_uid),
 ):
     """A giver accepts their leg. When everyone has accepted, the swap is on."""
+    chain_id = _swap_id(chain_id)
     try:
         async with get_pool_from_request(request).acquire() as conn:
             chain = await svc.accept_chain(conn, chain_id, uid)
@@ -217,6 +228,7 @@ async def decline_swap(
     uid: str = Depends(extract_firebase_user_uid),
 ):
     """Decline a swap (any participant) - same effect as cancel before completion."""
+    chain_id = _swap_id(chain_id)
     try:
         async with get_pool_from_request(request).acquire() as conn:
             chain = await svc.cancel_chain(conn, chain_id, uid)
@@ -236,6 +248,7 @@ async def confirm_receipt(
     uid: str = Depends(extract_firebase_user_uid),
 ):
     """A receiver confirms they got their item. Last confirmation completes the swap."""
+    chain_id = _swap_id(chain_id)
     try:
         async with get_pool_from_request(request).acquire() as conn:
             chain = await svc.confirm_receipt(conn, chain_id, uid)
@@ -256,6 +269,7 @@ async def cancel_swap(
     uid: str = Depends(extract_firebase_user_uid),
 ):
     """Cancel a swap that hasn't completed yet (any participant)."""
+    chain_id = _swap_id(chain_id)
     try:
         async with get_pool_from_request(request).acquire() as conn:
             chain = await svc.cancel_chain(conn, chain_id, uid)
