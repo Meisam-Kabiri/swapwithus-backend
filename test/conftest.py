@@ -38,6 +38,20 @@ print(f"✅ Tests connecting to: {ASYNCPG_URL}")
 USE_LOCAL_STACK = not os.getenv("CI")
 
 
+@pytest.fixture(autouse=True)
+def all_categories_open(request):
+    """Homes and caravans aren't open on the site yet (LIVE_CATEGORIES in app/constants.py), but
+    their code stays and is tested: tests run with every category open, except tests marked
+    `site_categories`, which check what the site really allows. The list is changed in place, so
+    every file that imported it sees the change."""
+    from app.constants import LISTING_CATEGORIES, LIVE_CATEGORIES
+    saved = list(LIVE_CATEGORIES)
+    if "site_categories" not in request.keywords:
+        LIVE_CATEGORIES[:] = LISTING_CATEGORIES
+    yield
+    LIVE_CATEGORIES[:] = saved
+
+
 @pytest.fixture(scope="session", autouse=True)
 def docker_compose():
     if USE_LOCAL_STACK:

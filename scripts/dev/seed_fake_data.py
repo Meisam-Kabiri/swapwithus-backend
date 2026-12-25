@@ -4,7 +4,7 @@ One-time local seed script for manual frontend testing.
 
 Creates NUM_USERS real Firebase Auth Emulator accounts (so you can actually log
 in through the frontend) plus matching `users` rows, then LISTINGS_PER_CATEGORY listings
-per user in every category (homes, books, clothes, caravans, others) with
+per user in every open category (LIVE_CATEGORIES: books, clothes, others) with
 category-appropriate fake data and hotlinked picsum.photos placeholder photos.
 For items, each user's last listing per category is free ("Pass It On").
 
@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from app.database.connection import create_asyncpg_pool  # noqa: E402
 from test.factories import add_listing, add_user, fake  # noqa: E402
-from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES  # noqa: E402
+from app.constants import LIVE_CATEGORIES, OFFER_TYPE_CATEGORIES  # noqa: E402
 from app.services.places import _db  # noqa: E402
 
 FIREBASE_AUTH_EMULATOR_HOST = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099")
@@ -40,11 +40,12 @@ SIGNUP_URL = (
 SEED_EMAIL_DOMAIN = "fakeswap.test"
 SEED_PASSWORD = "Password123!"
 NUM_USERS = 100
-# Every user gets this many listings in EVERY category. For items (not homes: homes can't be
+# Every user gets this many listings in every open category. For items (not homes: homes can't be
 # free), the last one is offered for free ("Pass It On").
 LISTINGS_PER_CATEGORY = 3
 
-CATEGORIES = LISTING_CATEGORIES  # homes, books, clothes, caravans, others
+# Only open categories, so local testing looks like the site (homes and caravans aren't open yet)
+CATEGORIES = LIVE_CATEGORIES
 
 # Curated real-world data so listings actually look like what they claim to be.
 BOOKS = [

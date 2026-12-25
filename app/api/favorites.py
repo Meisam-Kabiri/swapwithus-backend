@@ -3,7 +3,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.constants import LISTING_CATEGORIES
+from app.constants import LIVE_CATEGORIES
 from app.database.connection import get_pool_from_request
 from app.database.listing_lookup import find_listing_category
 from app.services.moderation import not_from_banned_owner_sql
@@ -71,9 +71,9 @@ async def add_favorite(
     async with get_pool_from_request(request).acquire() as conn:
         # Which table is the listing in? This also proves it exists.
         category = await find_listing_category(conn, listing_id)
-        if not category:
+        if category not in LIVE_CATEGORIES:
             raise HTTPException(status_code=404, detail="Listing not found")
-        # category is one of LISTING_CATEGORIES (from find_listing_category), safe as a table name
+        # category is a listing table name (from find_listing_category), safe in the SQL
         owner = await conn.fetchval(f"SELECT owner_firebase_uid FROM {category} WHERE listing_id = $1", listing_id)
         if owner == user_id:
             raise HTTPException(status_code=400, detail="You can't favorite your own listing")
@@ -95,7 +95,7 @@ async def get_favorites(
         try:
             # One query per category: each favorite row says which table its listing is in
             favorites = []
-            for category in LISTING_CATEGORIES:
+            for category in LIVE_CATEGORIES:  # favorites of homes and caravans stay hidden
                 rows = await conn.fetch(
                     f"""
                     SELECT l.*,

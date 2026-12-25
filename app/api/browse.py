@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.constants import LISTING_CATEGORIES, LIVE_CATEGORIES, OFFER_TYPE_CATEGORIES
+from app.constants import CATEGORY_NOT_OPEN, LISTING_CATEGORIES, LIVE_CATEGORIES, OFFER_TYPE_CATEGORIES
 from app.database.connection import get_pool_from_request
 from app.middleware.rate_limit import limiter
 from app.models.listing_registry import LISTING_MODELS
@@ -105,7 +105,7 @@ async def browse_homes(
     Paused, swapped, given and lent listings are never shown here.
 
     Filtering, sorting and the total count are done here, so the site only loads the page it
-    shows. "all" means the live categories (LIVE_CATEGORIES).
+    shows. "all" means the live categories (LIVE_CATEGORIES); another category is refused.
     Featured order: same city, then same country (parameter or cloud edge geo header), then
     the rest of the world.
     """
@@ -115,6 +115,8 @@ async def browse_homes(
             status_code=400,
             detail=f"Invalid category. Must be 'all' or one of: {', '.join(LISTING_CATEGORIES)}.",
         )
+    if selected_category != "all" and selected_category not in LIVE_CATEGORIES:
+        raise HTTPException(status_code=400, detail=CATEGORY_NOT_OPEN)
     categories = LIVE_CATEGORIES if selected_category == "all" else [selected_category]
 
     tick = time.time()

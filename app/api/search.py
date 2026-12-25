@@ -13,7 +13,7 @@ import math
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.constants import SEARCH_CATEGORIES
+from app.constants import CATEGORY_NOT_OPEN, LIVE_CATEGORIES, SEARCH_CATEGORIES
 from app.database.connection import get_pool_from_request
 from app.middleware.rate_limit import limiter
 from app.models.listing_registry import LISTING_MODELS
@@ -86,7 +86,9 @@ async def search_listings(
         raise HTTPException(status_code=422, detail="Search needs at least 2 characters.")
 
     if category is None or category.lower() == "all":
-        categories = SEARCH_CATEGORIES
+        categories = tuple(c for c in SEARCH_CATEGORIES if c in LIVE_CATEGORIES)
+    elif category.lower() in SEARCH_CATEGORIES and category.lower() not in LIVE_CATEGORIES:
+        raise HTTPException(status_code=400, detail=CATEGORY_NOT_OPEN)
     elif category.lower() in SEARCH_CATEGORIES:
         categories = (category.lower(),)
     else:

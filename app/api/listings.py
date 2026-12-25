@@ -13,7 +13,7 @@ from typing import List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ValidationError
 
-from app.constants import (ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES,
+from app.constants import (ACCOUNT_HAS_NO_EMAIL, CATEGORY_NOT_OPEN, LISTING_CATEGORIES, LIVE_CATEGORIES,
                            OWNER_LOCKED_STATUSES)
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
@@ -107,8 +107,13 @@ async def get_my_all_listings(
 
     try:
         # Fetch all categories in parallel (one connection per category from the pool)
+        # Categories that aren't open (homes, caravans for now) come back empty
+        async def no_rows():
+            return []
+
         rows_per_category = await asyncio.gather(
-            *(fetch_category(category) for category in LISTING_CATEGORIES)
+            *(fetch_category(category) if category in LIVE_CATEGORIES else no_rows()
+              for category in LISTING_CATEGORIES)
         )
 
         def process_rows(rows, category):
@@ -150,6 +155,8 @@ async def create_listing(
     category = json.loads(listing).get("category", "").lower()
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    if category not in LIVE_CATEGORIES:
+        raise HTTPException(400, CATEGORY_NOT_OPEN)
 
     # users.email can't be empty, so an account with no email needs an existing row.
     # Checked before any upload so a rejected request leaves no files behind.
@@ -401,6 +408,8 @@ async def get_listing_detail(
     category = category.lower()
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    if category not in LIVE_CATEGORIES:
+        raise HTTPException(404, "Listing not found")
 
     try:
         table_name = category
@@ -465,6 +474,8 @@ async def mark_listing_returned(
     """A lent item came back: its owner makes it available again (lent -> published)."""
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    if category not in LIVE_CATEGORIES:
+        raise HTTPException(404, "Listing not found")
 
     async with get_pool_from_request(request).acquire() as conn:
         listing = await conn.fetchrow(
@@ -572,6 +583,8 @@ async def update_home_listing(
     """
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    if category not in LIVE_CATEGORIES:
+        raise HTTPException(400, CATEGORY_NOT_OPEN)
 
     # Check if listing belongs to this user
     async with get_pool_from_request(request).acquire() as conn:

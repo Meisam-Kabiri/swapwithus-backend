@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 from app.database.connection import get_pool_from_request
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
+from app.constants import CATEGORY_NOT_OPEN, LIVE_CATEGORIES
 from app.api.messaging import delete_new_chat_of_failed_request
 from app.models.swap import ChainProposeRequest, SwapCreate
 from app.services import swap_chain_service as svc
@@ -73,6 +74,9 @@ async def create_swap(
     sends it. Creates a 2-leg chain; my leg is pre-accepted, they must accept.
     """
     try:
+        categories = [swap.their_listing_category] + ([] if swap.is_free_request else [swap.my_listing_category])
+        if not all(c in LIVE_CATEGORIES for c in categories):
+            raise HTTPException(status_code=400, detail=CATEGORY_NOT_OPEN)
         async with get_pool_from_request(request).acquire() as conn:
             # Asking for a free item: nothing offered back (a 1-leg chain)
             if swap.is_free_request:
@@ -134,7 +138,7 @@ async def _remove_chat_of_failed_request(request: Request, conversation_id: str 
             if await conn.fetchval("SELECT 1 FROM swap_chains WHERE conversation_id = $1", conversation_id):
                 return  # a swap uses this chat
         await asyncio.to_thread(delete_new_chat_of_failed_request, conversation_id, uid)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - a failed clean-up must never change the person's error
         logger.warning(f"Chat {conversation_id} of a failed request not removed: {type(e).__name__}: {e}")
 
 
@@ -183,6 +187,8 @@ async def propose_suggested_swap(
     uid: str = Depends(extract_firebase_user_uid),
 ):
     """Materialise a suggested chain into a real pending swap (your leg pre-accepted)."""
+    if not all(leg.category in LIVE_CATEGORIES for leg in body.legs):
+        raise HTTPException(status_code=400, detail=CATEGORY_NOT_OPEN)
     legs = [
         SwapEdge(leg.from_user, leg.to_user, leg.listing_id, leg.category) for leg in body.legs
     ]

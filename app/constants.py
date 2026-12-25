@@ -11,9 +11,13 @@ from typing import Literal, get_args
 ListingCategory = Literal["homes", "books", "clothes", "caravans", "others"]
 LISTING_CATEGORIES = list(get_args(ListingCategory))
 
-# Categories open on the site. Browse "all" shows only these. Keep in step with `live` in
-# swapwithus-web/src/constants/categories.ts.
+# Categories open on the site. Keep in step with `live` in swapwithus-web/src/constants/categories.ts.
+# A category that isn't live (homes, caravans for now) can't be created, edited, viewed, searched,
+# browsed, favorited or asked for, and is left out of My Listings and profiles. Its rows stay in the
+# database; owners can still delete them, and admin pages still see everything.
+# To open a category: add it here (and in the frontend).
 LIVE_CATEGORIES = ["books", "clothes", "others"]
+CATEGORY_NOT_OPEN = "This category isn't open yet"
 
 # What the owner wants in return. Not for homes: homes can't be given away for free.
 # (Different from exchange_method, which is how the item gets there: pickup or shipping.)

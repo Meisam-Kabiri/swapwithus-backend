@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
-from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES
+from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES, LIVE_CATEGORIES
 from app.services.moderation import ACTIVE_BAN_SQL, not_from_banned_owner_sql
 from app.services.swap_chain_service import status_after_completion
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
@@ -192,13 +192,13 @@ async def get_user_data(
 async def get_user_listings(uid: str, request: Request):
     """
     Get all public listings for a specific user
-    Returns listings from all categories (LISTING_CATEGORIES)
+    Returns listings from the live categories (homes and caravans aren't open yet)
     """
     try:
         async with get_pool_from_request(request).acquire() as conn:
             # Get listings from all category tables. Only public columns: never the address
             all_listings = []
-            for category in LISTING_CATEGORIES:
+            for category in LIVE_CATEGORIES:  # homes and caravans aren't open yet
                 rows = await conn.fetch(
                     f"""
                     SELECT listing_id, '{category}' as category, title, city, country, created_at, status,

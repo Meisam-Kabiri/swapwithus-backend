@@ -94,6 +94,9 @@ testpaths = ["test"]
 addopts = "-v"
 # Auto-detect async tests without requiring @pytest.mark.asyncio decorator
 asyncio_mode = "auto"
+markers = [
+    "site_categories: run with only the categories open on the site (LIVE_CATEGORIES); other tests open all of them",
+]
 # Create ONE event loop per session and reuse it for ALL tests and fixtures
 # This allows session-scoped async fixtures (like db_pool) to work across all tests
 # Without this, each test gets a new loop and can't use session-scoped fixtures

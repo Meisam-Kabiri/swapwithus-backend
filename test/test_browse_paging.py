@@ -72,6 +72,7 @@ async def test_offer_filter_counts_free_or_swap_in_both(create_db_pool):
     assert frees.json()["pagination"]["total_items"] == 2
 
 
+@pytest.mark.site_categories
 async def test_all_means_the_live_categories_only(create_db_pool):
     owner = await add_user(create_db_pool)
     book = await add(create_db_pool, owner, "books")
@@ -83,7 +84,7 @@ async def test_all_means_the_live_categories_only(create_db_pool):
 
     assert await ids_of(everything) == [book]
     assert everything.json()["pagination"]["total_items"] == 1
-    assert await ids_of(homes) == [home]
+    assert homes.status_code == 400  # homes aren't open yet
 
 
 async def test_the_count_matches_what_is_shown(create_db_pool):
