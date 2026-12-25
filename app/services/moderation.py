@@ -24,6 +24,8 @@ import os
 
 from firebase_admin import auth as firebase_auth
 
+from app.services.chat_status import update_chat_status
+
 logger = logging.getLogger(__name__)
 
 # SQL condition: user "u" is banned right now (a temporary ban ends after its duration)
@@ -148,6 +150,8 @@ async def ban_user(conn, target_uid: str, admin_uid: str, reason: str, duration_
             conn, admin_uid, "ban_user", "user", target_uid, reason,
             {"duration_days": duration_days, "cancelled_swaps": [str(r["chain_id"]) for r in cancelled]},
         )
+
+    await update_chat_status(conn, [row["chain_id"] for row in cancelled])
 
     # Sign them out everywhere; a permanent ban also disables the account
     signed_out = await _firebase(firebase_auth.revoke_refresh_tokens, target_uid)

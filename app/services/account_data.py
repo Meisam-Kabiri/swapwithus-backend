@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from fastapi.encoders import jsonable_encoder
 
 from app.constants import LISTING_CATEGORIES
+from app.services.chat_status import update_chat_status
 
 # Listing ids owned by user $1, across every category
 OWN_LISTING_IDS_SQL = " UNION ALL ".join(
@@ -135,20 +136,18 @@ async def close_account(conn, uid: str) -> dict | None:
         for table in ("favorites", "wishlists", "images", *LISTING_CATEGORIES):
             await conn.execute(f"DELETE FROM {table} WHERE owner_firebase_uid = $1", uid)
 
-        cancelled = await conn.fetchval(
+        cancelled_ids = [row["chain_id"] for row in await conn.fetch(
             """
-            WITH cancelled AS (
-                UPDATE swap_chains
-                SET status = 'cancelled', cancelled_at = NOW(), cancelled_by = $1, cancel_reason = $2,
-                    updated_at = NOW()
-                WHERE status IN ('pending', 'accepted')
-                  AND chain_id IN (SELECT chain_id FROM swap_legs WHERE from_user = $1 OR to_user = $1)
-                RETURNING 1
-            )
-            SELECT COUNT(*) FROM cancelled
+            UPDATE swap_chains
+            SET status = 'cancelled', cancelled_at = NOW(), cancelled_by = $1, cancel_reason = $2,
+                updated_at = NOW()
+            WHERE status IN ('pending', 'accepted')
+              AND chain_id IN (SELECT chain_id FROM swap_legs WHERE from_user = $1 OR to_user = $1)
+            RETURNING chain_id
             """,
             uid, CLOSED_ACCOUNT_CANCEL_REASON,
-        )
+        )]
+        cancelled = len(cancelled_ids)
         await conn.execute(
             """
             UPDATE users
@@ -159,6 +158,7 @@ async def close_account(conn, uid: str) -> dict | None:
             uid,
         )
 
+    await update_chat_status(conn, cancelled_ids)
     return {
         "listings": listings,
         "photos": len(photo_urls),

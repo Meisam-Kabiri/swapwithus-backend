@@ -31,6 +31,7 @@ from app.models.admin import (AdminNotes, AdminReason, BanUserRequest, Dashboard
 from app.models.report import ReportResolve, ReportWithDetails
 from app.services import account_data, moderation
 from app.services.chat_cleanup import close_chats_of_deleted_user
+from app.services.chat_status import update_chat_status
 from app.services.gcp_image_service import delete_all_images_from_storage
 
 logger = logging.getLogger(__name__)
@@ -588,8 +589,9 @@ async def resolve_report(
             if target == admin_uid or moderation.is_owner(target) or target_is_admin:
                 raise HTTPException(status_code=403, detail="This user can't be banned (admin, owner or yourself)")
 
+        cancelled_swaps = []
         if resolution.action == "delete_content":
-            await _set_listing_removed(
+            _, cancelled_swaps = await _set_listing_removed(
                 conn, admin_uid, str(report["reported_listing_id"]),
                 f"Report #{report_id}: {resolution.notes or report['report_type']}", removed=True,
             )
@@ -607,6 +609,8 @@ async def resolve_report(
             conn, admin_uid, "resolve_report", "report", str(report_id), resolution.notes,
             {"action": resolution.action},
         )
+
+    await update_chat_status(conn, cancelled_swaps)
 
     if resolution.action == "ban_user":
         # After the report transaction: banning has its own transaction and Firebase calls
@@ -779,14 +783,19 @@ async def admin_cancel_swap(
             swap_id, admin_uid, ADMIN_CANCEL_PREFIX + why,
         )
         await moderation.log_admin_action(conn, admin_uid, "cancel_swap", "swap", swap_id, why)
+    await update_chat_status(conn, [swap_id])
     return {"success": True, "message": "Swap cancelled by admin", "reason": why, "cancelled_by": admin_uid}
 
 
 # ==================== LISTING MODERATION ====================
 
 
-async def _set_listing_removed(conn, admin_uid: str, listing_id: str, reason: str, removed: bool) -> str:
-    """Remove (status 'removed') or restore (back to 'published') a listing. Call inside a transaction."""
+async def _set_listing_removed(
+    conn, admin_uid: str, listing_id: str, reason: str, removed: bool
+) -> tuple[str, list]:
+    """Remove (status 'removed') or restore (back to 'published') a listing. Call inside a transaction.
+
+    Returns the category and the swaps it cancelled (update their chats after the transaction)."""
     category = await find_listing_category(conn, listing_id)
     if not category:
         raise HTTPException(status_code=404, detail="Listing not found")
@@ -819,7 +828,7 @@ async def _set_listing_removed(conn, admin_uid: str, listing_id: str, reason: st
         conn, admin_uid, "remove_listing" if removed else "restore_listing", "listing", listing_id, reason,
         {"category": category, "previous_status": current, "cancelled_swaps": [str(r["chain_id"]) for r in cancelled]},
     )
-    return category
+    return category, [r["chain_id"] for r in cancelled]
 
 
 @router.get("/listings")
@@ -882,7 +891,8 @@ async def remove_listing(
     """Take a listing down: hidden everywhere, open swaps for it cancelled, owner can't republish it."""
     _check_uuid(listing_id, "Listing")
     async with conn.transaction():
-        category = await _set_listing_removed(conn, admin_uid, listing_id, body.reason, removed=True)
+        category, cancelled_swaps = await _set_listing_removed(conn, admin_uid, listing_id, body.reason, removed=True)
+    await update_chat_status(conn, cancelled_swaps)
     return {"success": True, "message": "Listing removed", "category": category}
 
 
@@ -898,7 +908,7 @@ async def restore_listing(
     """Undo a removal: the listing is published again."""
     _check_uuid(listing_id, "Listing")
     async with conn.transaction():
-        category = await _set_listing_removed(conn, admin_uid, listing_id, body.reason, removed=False)
+        category, _ = await _set_listing_removed(conn, admin_uid, listing_id, body.reason, removed=False)
     return {"success": True, "message": "Listing restored", "category": category}
 
 

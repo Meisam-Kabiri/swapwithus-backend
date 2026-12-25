@@ -30,6 +30,7 @@ operations open their own transaction so they are atomic.
 import logging
 
 from app.constants import LISTING_CATEGORIES, OFFER_TYPE_CATEGORIES, TEMPORARY_SWAP_CATEGORIES
+from app.services.chat_status import update_chat_status
 from app.services.listing_privacy import first_name_only
 from app.services.moderation import not_from_banned_owner_sql
 from app.services.swap_chain_finder import SwapChain, SwapEdge, find_swap_chains
@@ -297,6 +298,7 @@ async def accept_chain(conn, chain_id: str, user_uid: str) -> dict:
     The user (a GIVER) accepts their leg. When every leg is accepted, the chain
     flips to 'accepted'.
     """
+    declined = []
     async with conn.transaction():
         await _assert_status(conn, chain_id, "pending")
 
@@ -347,7 +349,9 @@ async def accept_chain(conn, chain_id: str, user_uid: str) -> dict:
             )
             logger.info(f"Chain {chain_id} fully accepted; declined {len(declined)} other request(s)")
 
-        return await _chain_detail(conn, chain_id)
+    # This swap and the requests declined because of it: their chats show the new status
+    await update_chat_status(conn, [chain_id, *(row["chain_id"] for row in declined)])
+    return await _chain_detail(conn, chain_id)
 
 
 async def confirm_receipt(conn, chain_id: str, user_uid: str) -> dict:
@@ -377,7 +381,8 @@ async def confirm_receipt(conn, chain_id: str, user_uid: str) -> dict:
             await _mark_listings_after_completion(conn, chain_id)
             logger.info(f"Chain {chain_id} completed")
 
-        return await _chain_detail(conn, chain_id)
+    await update_chat_status(conn, [chain_id])
+    return await _chain_detail(conn, chain_id)
 
 
 async def cancel_chain(conn, chain_id: str, user_uid: str) -> dict:
@@ -401,7 +406,9 @@ async def cancel_chain(conn, chain_id: str, user_uid: str) -> dict:
             user_uid,
         )
         logger.info(f"Chain {chain_id} cancelled by {user_uid}")
-        return await _chain_detail(conn, chain_id)
+
+    await update_chat_status(conn, [chain_id])
+    return await _chain_detail(conn, chain_id)
 
 
 async def get_user_chains(conn, user_uid: str, status: str | None = None) -> list[dict]:
