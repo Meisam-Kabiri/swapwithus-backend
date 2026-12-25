@@ -17,7 +17,7 @@ Security:
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from firebase_admin import firestore
@@ -647,7 +647,7 @@ def delete_new_chat_of_failed_request(conversation_id: str, uid: str) -> bool:
     if (
         data.get("requester_uid") != uid
         or not created_at
-        or datetime.now(timezone.utc) - created_at > timedelta(minutes=NEW_CHAT_MINUTES)
+        or datetime.now(UTC) - created_at > timedelta(minutes=NEW_CHAT_MINUTES)
     ):
         return False
     messages = list(conv_ref.collection("messages").stream())
