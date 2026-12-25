@@ -52,6 +52,11 @@ class FakeCollection:
     def document(self, doc_id=None):
         return FakeRef(self.store, f"{self.path}/{doc_id}")
 
+    def add(self, data):
+        doc_id = f"new{len(self.store)}"
+        self.store[f"{self.path}/{doc_id}"] = dict(data)
+        return None, FakeRef(self.store, f"{self.path}/{doc_id}")
+
     def order_by(self, *args, **kwargs):  # the test data is already in order
         return self
 
@@ -75,11 +80,17 @@ class FakeBatch:
     def update(self, ref, data):
         self.ops.append((ref, data))
 
+    def delete(self, ref):
+        self.ops.append((ref, None))
+
     def commit(self):
         if self.fail:
             raise RuntimeError("Firestore is down")
         for ref, data in self.ops:
-            apply_update(self.store[ref.path], data)
+            if data is None:
+                self.store.pop(ref.path, None)
+            else:
+                apply_update(self.store[ref.path], data)
 
 
 def apply_update(doc, data):
@@ -324,3 +335,116 @@ async def test_the_other_person_sees_which_messages_lost_their_photo(anna_in_clo
     assert response.status_code == 200, response.text
     removed = {m["text"]: m.get("mediaRemoved") for m in response.json()["messages"]}
     assert removed == {"Hi Anna": None, "Photo": True, "First": True}
+
+
+# ---------- hiding a chat; chats can't be deleted ----------
+
+async def test_hiding_a_chat_hides_it_only_for_me(chats):
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: ANNA
+    async with client() as c:
+        hidden = await c.post("/api/messaging/conversations/c_anna/hide")
+        anna_list = await c.get("/api/messaging/conversations")
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: X
+    async with client() as c:
+        x_list = await c.get("/api/messaging/conversations")
+
+    assert hidden.status_code == 200, hidden.text
+    assert chats.store["conversations/c_anna"]["hidden_for"] == [ANNA]
+    assert [c["conversationId"] for c in anna_list.json()["conversations"]] == ["c_other"]
+    assert "c_anna" in [c["conversationId"] for c in x_list.json()["conversations"]]  # X keeps it
+    assert chats.store["conversations/c_anna/messages/m1"]["text"] == "Hi Anna"  # nothing deleted
+
+
+async def test_someone_outside_the_chat_cannot_hide_it(chats):
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: BOB
+    async with client() as c:
+        response = await c.post("/api/messaging/conversations/c_anna/hide")
+
+    assert response.status_code == 403
+    assert "hidden_for" not in chats.store["conversations/c_anna"]
+
+
+async def test_a_new_message_brings_a_hidden_chat_back(chats):
+    chats.store["conversations/c_anna"]["hidden_for"] = [ANNA]
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: X
+    async with client() as c:
+        response = await c.post("/api/messaging/conversations/c_anna/messages", data={"text": "Still there?"})
+
+    assert response.status_code == 200, response.text
+    assert "hidden_for" not in chats.store["conversations/c_anna"]
+
+
+@pytest.mark.parametrize("uid", [ANNA, X])
+async def test_nobody_can_delete_a_chat(chats, uid):
+    """The privacy policy keeps messages visible to the other person, and a deleted chat
+    could no longer be reported."""
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: uid
+    async with client() as c:
+        response = await c.delete("/api/messaging/conversations/c_anna")
+
+    assert response.status_code in (404, 405)  # the address doesn't exist any more
+    assert len([p for p in chats.store if p.startswith("conversations/c_anna")]) == 4
+
+
+# ---------- the chat of a request that failed ----------
+
+def new_chat(chats, asker, owner, minutes_old=1):
+    chats.store["conversations/c_new"] = {
+        "participants": [asker, owner], "requester_uid": asker, "recipient_uid": owner,
+        "created_at": datetime.now(timezone.utc) - timedelta(minutes=minutes_old),
+    }
+    chats.store["conversations/c_new/messages/m1"] = {"sender_uid": asker, "text": "Can I have it?"}
+
+
+async def ask_for_a_missing_item(asker):
+    app.dependency_overrides[extract_firebase_user_uid] = lambda: asker
+    async with client() as c:
+        return await c.post("/api/swaps", json={
+            "theirListingId": "00000000-0000-0000-0000-000000000000", "theirListingCategory": "books",
+            "conversationId": "c_new",
+        })
+
+
+async def test_the_new_chat_of_a_failed_request_is_deleted(create_db_pool, chats):
+    asker = await add_user(create_db_pool)
+    new_chat(chats, asker, ANNA)
+
+    with patch("app.api.messaging.delete_conversation_media", return_value=0) as media:
+        response = await ask_for_a_missing_item(asker)
+
+    assert response.status_code == 404  # the request's own error is unchanged
+    assert not [p for p in chats.store if p.startswith("conversations/c_new")]
+    media.assert_called_once_with("c_new")
+
+
+@pytest.mark.parametrize("change", ["owner replied", "two messages", "older than 10 minutes", "owner started it"])
+async def test_a_real_conversation_is_never_deleted_by_a_failed_request(create_db_pool, chats, change):
+    asker = await add_user(create_db_pool)
+    new_chat(chats, asker, ANNA, minutes_old=11 if change == "older than 10 minutes" else 1)
+    if change == "owner replied":
+        chats.store["conversations/c_new/messages/m2"] = {"sender_uid": ANNA, "text": "Sure"}
+    if change == "two messages":
+        chats.store["conversations/c_new/messages/m2"] = {"sender_uid": asker, "text": "Hello?"}
+    if change == "owner started it":
+        chats.store["conversations/c_new"]["requester_uid"] = ANNA
+
+    with patch("app.api.messaging.delete_conversation_media") as media:
+        response = await ask_for_a_missing_item(asker)
+
+    assert response.status_code == 404
+    assert "conversations/c_new" in chats.store
+    media.assert_not_called()
+
+
+async def test_a_chat_used_by_a_swap_is_never_deleted_by_a_failed_request(create_db_pool, chats):
+    asker = await add_user(create_db_pool)
+    new_chat(chats, asker, ANNA)
+    await create_db_pool.execute("INSERT INTO swap_chains (conversation_id) VALUES ('c_new')")
+    try:
+        response = await ask_for_a_missing_item(asker)
+    finally:
+        await create_db_pool.execute("DELETE FROM swap_chains WHERE conversation_id = 'c_new'")
+
+    assert response.status_code == 404
+    assert "conversations/c_new/messages/m1" in chats.store
+

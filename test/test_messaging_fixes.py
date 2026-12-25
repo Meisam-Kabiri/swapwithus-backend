@@ -1,7 +1,7 @@
 """
 Messaging fixes:
 - marking as read works (the frontend used the wrong HTTP method)
-- deleting a conversation also deletes its media files
+- a conversation's media files can be deleted (used when a chat is deleted)
 - Firestore writes are split into batches of at most 450 (Firestore allows 500)
 - blocking Firestore calls never run on the event loop (they would freeze every request)
 """
@@ -61,40 +61,6 @@ async def test_mark_as_read_marks_unread_messages(firestore_db):
     assert response.status_code == 200, response.text
     assert response.json() == {"message": "Marked 3 messages as read"}
     conv_ref.update.assert_called_once_with({"unread_count_requester": 0})
-
-
-async def test_deleting_a_conversation_deletes_its_media(firestore_db):
-    conv_ref = firestore_db.collection.return_value.document.return_value
-    conv_ref.collection.return_value.stream.return_value = messages(2)
-
-    with patch("app.api.messaging.delete_conversation_media", return_value=2) as delete_media:
-        async with client() as c:
-            response = await c.delete(f"/api/messaging/conversations/{CONV}")
-
-    assert response.status_code == 200, response.text
-    assert response.json()["deletedMessages"] == 2
-    delete_media.assert_called_once_with(CONV)
-
-
-async def test_conversation_is_deleted_even_if_media_deletion_fails(firestore_db):
-    conv_ref = firestore_db.collection.return_value.document.return_value
-    conv_ref.collection.return_value.stream.return_value = messages(1)
-
-    with patch("app.api.messaging.delete_conversation_media", side_effect=RuntimeError("storage down")):
-        async with client() as c:
-            response = await c.delete(f"/api/messaging/conversations/{CONV}")
-
-    assert response.status_code == 200, response.text
-
-
-async def test_non_participant_cannot_delete(firestore_db):
-    app.dependency_overrides[extract_firebase_user_uid] = lambda: "stranger"
-    with patch("app.api.messaging.delete_conversation_media") as delete_media:
-        async with client() as c:
-            response = await c.delete(f"/api/messaging/conversations/{CONV}")
-
-    assert response.status_code == 403
-    delete_media.assert_not_called()
 
 
 def test_media_of_one_conversation_only_is_deleted():

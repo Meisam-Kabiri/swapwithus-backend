@@ -18,6 +18,7 @@ System-discovered multi-way chains (from wishlist cycle detection) reuse the sam
 service + the same accept/confirm/cancel endpoints; only their creation differs.
 """
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from fastapi.responses import JSONResponse
 from app.database.connection import get_pool_from_request
 from app.middleware.auth import extract_firebase_user_uid
 from app.middleware.rate_limit import limiter
+from app.api.messaging import delete_new_chat_of_failed_request
 from app.models.swap import ChainProposeRequest, SwapCreate
 from app.services import swap_chain_service as svc
 from app.services.swap_chain_finder import SwapEdge
@@ -111,12 +113,29 @@ async def create_swap(
             return JSONResponse(status_code=201, content=chain)
 
     except HTTPException:
+        await _remove_chat_of_failed_request(request, swap.conversation_id, my_uid)
         raise
     except (ValueError, PermissionError, LookupError, svc.RequestLimitReached) as e:
+        await _remove_chat_of_failed_request(request, swap.conversation_id, my_uid)
         _raise_http(e)
     except Exception as e:
         logger.error(f"Error creating swap: {type(e).__name__}: {e}", exc_info=True)
+        await _remove_chat_of_failed_request(request, swap.conversation_id, my_uid)
         raise HTTPException(status_code=500, detail="Failed to create swap. Please try again.")
+
+
+async def _remove_chat_of_failed_request(request: Request, conversation_id: str | None, uid: str) -> None:
+    """A request failed: delete the chat that was just made for it (see
+    delete_new_chat_of_failed_request). Never changes the error the person gets."""
+    if not conversation_id:
+        return
+    try:
+        async with get_pool_from_request(request).acquire() as conn:
+            if await conn.fetchval("SELECT 1 FROM swap_chains WHERE conversation_id = $1", conversation_id):
+                return  # a swap uses this chat
+        await asyncio.to_thread(delete_new_chat_of_failed_request, conversation_id, uid)
+    except Exception as e:
+        logger.warning(f"Chat {conversation_id} of a failed request not removed: {type(e).__name__}: {e}")
 
 
 @router.get("")

@@ -17,6 +17,7 @@ Security:
 
 import asyncio
 import logging
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from firebase_admin import firestore
@@ -186,6 +187,7 @@ def create_conversation(
                     "last_message": last_message_preview,
                     "last_message_at": firestore.SERVER_TIMESTAMP,
                     "unread_count_recipient": firestore.Increment(1),
+                    "hidden_for": firestore.DELETE_FIELD,  # brings a hidden chat back for both
                 }
             )
 
@@ -274,6 +276,8 @@ def get_conversations(
         conversations = []
         for conv in user_conversations:
             conv_data = conv.to_dict()
+            if user_uid in conv_data.get("hidden_for", []):
+                continue  # hidden by this user
 
             # Get unread count for this user
             unread_count = get_unread_count_for_user(conv_data, user_uid)
@@ -466,6 +470,7 @@ async def send_message(
         update_data = {
             "last_message": last_message_preview,
             "last_message_at": firestore.SERVER_TIMESTAMP,
+            "hidden_for": firestore.DELETE_FIELD,  # a new message brings a hidden chat back for both
         }
 
         # Increment unread count for receiver
@@ -587,100 +592,82 @@ def mark_messages_read(
 # swap, and that status unlocks the other person's full name, photo and home address.
 
 
-@router.delete("/conversations/{conversation_id}")
-@limiter.limit("10/minute")
-def delete_conversation(
+@router.post("/conversations/{conversation_id}/hide")
+@limiter.limit("30/minute")
+def hide_conversation(
     request: Request,
     conversation_id: str,
     user_uid: str = Depends(extract_firebase_user_uid),
 ):
     """
-    Delete a conversation and all its messages.
+    Hide a chat from my inbox. Nothing is deleted: the other person keeps it, and it comes back for
+    me when a new message arrives in it.
 
-    Security:
-    - Only participants can delete
-    - User UID verified from Firebase token
-    - Deletes all messages in the conversation, and its media files from storage
+    People can't delete chats: the privacy policy keeps messages visible to the other person (for 90
+    days after an account is deleted), and a deleted chat could no longer be reported.
     """
     try:
-        # Get conversation and verify participation
         conv_ref = db.collection("conversations").document(conversation_id)
         conv_doc = conv_ref.get()
-
         if not conv_doc.exists:
             raise HTTPException(status_code=404, detail="Conversation not found")
-
-        conv_data = conv_doc.to_dict()
-        if not is_participant(conv_data, user_uid):
+        if not is_participant(conv_doc.to_dict(), user_uid):
             raise HTTPException(status_code=403, detail="Not a participant in this conversation")
 
-        # Delete all messages in the conversation
-        messages_ref = conv_ref.collection("messages")
-        messages = messages_ref.stream()
-
-        deletes = [("delete", msg.reference) for msg in messages]
-        message_count = len(deletes)
-
-        # Delete the conversation itself (last, so a failure leaves it findable for a retry)
-        deletes.append(("delete", conv_ref))
-        _commit_in_batches(deletes)
-
-        # Delete its photos, videos and voice messages from storage
-        try:
-            deleted_files = delete_conversation_media(conversation_id)
-            logger.info(f"Deleted {deleted_files} media files of conversation {conversation_id}")
-        except Exception as e:
-            # The conversation is already gone; leftover files are logged, not shown to the user
-            logger.error(f"Error deleting media of conversation {conversation_id}: {type(e).__name__}")
-
-        logger.info(
-            f"Deleted conversation {conversation_id} with {message_count} messages by user {user_uid}"
-        )
-        return {
-            "message": f"Conversation deleted successfully with {message_count} messages",
-            "deletedMessages": message_count,
-        }
+        conv_ref.update({"hidden_for": firestore.ArrayUnion([user_uid])})
+        return {"message": "Conversation hidden"}
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting conversation: {type(e).__name__}: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to delete conversation")
+        logger.error(f"Error hiding conversation: {type(e).__name__}: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to hide conversation")
 
+
+# How old a chat may be to count as "just made for this request"
+NEW_CHAT_MINUTES = 10
+
+
+def delete_new_chat_of_failed_request(conversation_id: str, uid: str) -> bool:
+    """
+    Delete the chat that was just made for a swap request that then failed (blocking: run in a
+    thread). The site makes the chat first, then sends the request; without this, the owner would
+    get a chat about a request that doesn't exist.
+
+    Only a brand-new chat goes: started by this person less than NEW_CHAT_MINUTES ago, holding only
+    their first message. A chat with any reply or more messages is a real conversation and stays.
+    The caller checks that no swap uses the chat. Returns whether it was deleted.
+    """
+    conv_ref = db.collection("conversations").document(conversation_id)
+    conv_doc = conv_ref.get()
+    if not conv_doc.exists:
+        return False
+    data = conv_doc.to_dict()
+    created_at = data.get("created_at")
+    if (
+        data.get("requester_uid") != uid
+        or not created_at
+        or datetime.now(timezone.utc) - created_at > timedelta(minutes=NEW_CHAT_MINUTES)
+    ):
+        return False
+    messages = list(conv_ref.collection("messages").stream())
+    if len(messages) != 1 or messages[0].to_dict().get("sender_uid") != uid:
+        return False
+
+    _commit_in_batches([("delete", messages[0].reference), ("delete", conv_ref)])
+    try:
+        delete_conversation_media(conversation_id)
+    except Exception as e:
+        logger.error(f"Error deleting media of conversation {conversation_id}: {type(e).__name__}")
+    logger.info(f"Deleted the new chat {conversation_id} of a failed request")
+    return True
 
 
 #TODO: Add ThreadPoolExecutor for blocking Firestore calls if performance issues arise
 #TODO: In the future consider swtiching to postgres+redis(websockets) for messaging if Firestore costs/performance become an issue
 #TODO: Add pagination to messages and conversations if needed in future
 
-# User clicks Delete →
-#     ┌─────────────────────────────────┐
-#     │ Delete Conversation?            │
-#     │                                 │
-#     │ ○ Delete for me only           │
-#     │   (Other person keeps messages) │
-#     │                                 │
-#     │ ○ Delete for everyone          │
-#     │   (Removes for both users)      │
-#     │   ⚠ This cannot be undone     │
-#     │                                 │
-#     │ [Cancel]  [Delete]             │
-#     └─────────────────────────────────┘
-
-#   ---
-#   Implementation Plan:
-
-#   Endpoint 1: Delete for Me (Soft)
-
-#   PATCH /api/messaging/conversations/{id}/hide
-#   → Adds user to hidden_for array
-#   → User no longer sees it in their list
-
-#   Endpoint 2: Delete for Everyone (Hard)
-
-#   DELETE /api/messaging/conversations/{id}?deleteForEveryone=true
-#   → Deletes conversation document
-#   → Deletes all messages
-#   → Deletes all media files from Storage
-#   → Irreversible
-
+# Removing a chat: people can only hide it for themselves (POST .../hide, the `hidden_for` list);
+# a new message brings it back. Chats are deleted only when a swap request fails right after its
+# chat was made (delete_new_chat_of_failed_request), and 90 days after an account is deleted
+# (chat_cleanup.py, Firestore TTL).
