@@ -70,13 +70,14 @@ async def test_a_deleted_member_has_no_name(create_db_pool):
     assert leg["to_name"] == "Jade"
 
 
-async def test_a_listing_that_is_gone_has_no_title_or_photo(create_db_pool):
+async def test_a_listing_that_is_gone_keeps_its_title_but_has_no_photo(create_db_pool):
+    """The title saved on the swap stays; the photos were deleted with the listing."""
     _, receiver, dress, _ = await ask_for_dress(create_db_pool)
     await create_db_pool.execute("DELETE FROM clothes WHERE listing_id = $1", dress)
     await create_db_pool.execute("DELETE FROM images WHERE listing_id = $1", dress)
 
     leg = (await call("get", "/api/swaps", receiver)).json()["swaps"][0]["legs"][0]
-    assert leg["listing_title"] is None and leg["listing_image"] is None
+    assert leg["listing_title"] == "Blue dress" and leg["listing_image"] is None
 
 
 @pytest.mark.parametrize("bad_id", ["undefined", "null", "abc", "123"])

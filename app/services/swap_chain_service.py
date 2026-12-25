@@ -207,12 +207,21 @@ async def propose_chain(
         )
         chain_id = chain_row["chain_id"]
 
+        # The title is kept on the swap, so it can still be shown after the listing is deleted
+        # (categories were checked by _assert_listings_available above)
+        titles = [
+            await conn.fetchval(f"SELECT title FROM {leg.category} WHERE listing_id = $1", leg.listing_id)
+            for leg in legs
+        ]
         await conn.executemany(
             """
-            INSERT INTO swap_legs (chain_id, from_user, to_user, listing_id, category)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO swap_legs (chain_id, from_user, to_user, listing_id, category, listing_title)
+            VALUES ($1, $2, $3, $4, $5, $6)
             """,
-            [(chain_id, leg.from_user, leg.to_user, leg.listing_id, leg.category) for leg in legs],
+            [
+                (chain_id, leg.from_user, leg.to_user, leg.listing_id, leg.category, title)
+                for leg, title in zip(legs, titles)
+            ],
         )
 
         if auto_accept_from_user:
@@ -456,7 +465,7 @@ async def get_chain(conn, chain_id: str, user_uid: str) -> dict:
 
 # --- internals ---------------------------------------------------------------
 
-def _status_after_completion(category: str, leg_count: int, exchange_mode: str | None) -> str:
+def status_after_completion(category: str, leg_count: int, exchange_mode: str | None) -> str:
     """
     What a listing becomes when its swap completes. The owner never changes.
       homes, caravans      published  (the swap was a stay or a trip, so it's offered again)
@@ -485,10 +494,20 @@ async def _mark_listings_after_completion(conn, chain_id: str) -> None:
             await conn.fetchval("SELECT exchange_mode FROM books WHERE listing_id = $1", leg["listing_id"])
             if category == "books" else None
         )
-        status = _status_after_completion(category, len(legs), exchange_mode)
+        status = status_after_completion(category, len(legs), exchange_mode)
         await conn.execute(
             f"UPDATE {category} SET status = $1, swap_chain_id = $2, updated_at = NOW() WHERE listing_id = $3",
             status,
+            chain_id,
+            leg["listing_id"],
+        )
+        # The title as it was when the item changed hands
+        await conn.execute(
+            f"""
+            UPDATE swap_legs SET listing_title = COALESCE(
+                (SELECT title FROM {category} WHERE listing_id = $2), listing_title)
+            WHERE chain_id = $1 AND listing_id = $2
+            """,
             chain_id,
             leg["listing_id"],
         )
@@ -532,7 +551,8 @@ async def _chain_detail(conn, chain_id: str) -> dict:
     )
     legs = await conn.fetch(
         """
-        SELECT leg_id, from_user, to_user, listing_id, category, accepted, accepted_at, received, received_at
+        SELECT leg_id, from_user, to_user, listing_id, category, listing_title,
+               accepted, accepted_at, received, received_at
         FROM swap_legs WHERE chain_id = $1 ORDER BY created_at
         """,
         chain_id,
@@ -543,7 +563,10 @@ async def _chain_detail(conn, chain_id: str) -> dict:
 
     # What the swaps page shows: each person's first name and each item's title and cover photo
     people = await _first_names(conn, {u for leg in legs for u in (leg["from_user"], leg["to_user"])})
-    items = {leg["leg_id"]: await _item_summary(conn, leg["category"], leg["listing_id"]) for leg in legs}
+    items = {
+        leg["leg_id"]: await _item_summary(conn, leg["category"], leg["listing_id"], leg["listing_title"])
+        for leg in legs
+    }
 
     return {
         "chain_id": str(chain["chain_id"]),
@@ -592,14 +615,15 @@ async def _first_names(conn, uids: set[str]) -> dict[str, str | None]:
     return {r["owner_firebase_uid"]: first_name_only(r["name"]) for r in rows}
 
 
-async def _item_summary(conn, category: str, listing_id) -> dict:
-    """A listing's title and cover photo URL, or None for both if the listing is gone."""
+async def _item_summary(conn, category: str, listing_id, saved_title: str | None = None) -> dict:
+    """A listing's title and cover photo URL. Once the listing is deleted: the title saved on the
+    swap, and no photo (the photos were deleted with the listing)."""
     if category not in LISTING_CATEGORIES:
-        return {"title": None, "image": None}
+        return {"title": saved_title, "image": None}
     # category is checked against the allowlist above, so it's safe as a table name
     title = await conn.fetchval(f"SELECT title FROM {category} WHERE listing_id = $1", listing_id)
     cover = await conn.fetchval(
         "SELECT public_url FROM images WHERE listing_id = $1 ORDER BY is_hero DESC, sort_order, created_at LIMIT 1",
         listing_id,
     )
-    return {"title": title, "image": build_cdn_image_url(cover, category) if cover else None}
+    return {"title": title or saved_title, "image": build_cdn_image_url(cover, category) if cover else None}

@@ -136,22 +136,92 @@ async def test_a_lent_book_comes_back_with_mark_as_returned(create_db_pool):
 
 # ---------- history is protected ----------
 
-async def test_swapped_listings_cannot_be_deleted_or_republished(create_db_pool):
+async def test_a_swapped_listing_cannot_be_republished(create_db_pool):
     a, b = await add_user(create_db_pool), await add_user(create_db_pool)
     jacket = await listing(create_db_pool, a, "clothes")
     book = await listing(create_db_pool, b, "books", exchange_mode="permanent")
     await complete_swap(a, jacket, "clothes", b, book, "books")
 
-    with patch("app.api.listings.delete_all_images_from_storage", new=AsyncMock()):
-        deleted = await call("delete", f"/api/listings/clothes/{jacket}", a)
     republished = await call(
         "patch", f"/api/listings/clothes/{jacket}", a,
         data={"listing": json.dumps({"status": "published", "imagesMetadata": []})},
     )
 
-    assert deleted.status_code == 409
     assert republished.status_code == 409
     assert (await row(create_db_pool, "clothes", jacket))["status"] == "swapped"
+
+
+async def test_after_a_swap_the_owner_can_delete_the_listing_and_the_record_stays(create_db_pool):
+    """Amanda swaps her "Red dress" and deletes the listing afterwards: the listing and its photos go;
+    the swap, the review and a photo-less line on her profile stay."""
+    amanda, xavier = await add_user(create_db_pool), await add_user(create_db_pool)
+    dress = await listing(create_db_pool, amanda, "clothes", title="Red dress")
+    book = await listing(create_db_pool, xavier, "books", exchange_mode="permanent")
+    chain_id = await complete_swap(amanda, dress, "clothes", xavier, book, "books")
+    review = await call("post", "/api/reviews", xavier, json={"swap_id": chain_id, "reviewee_uid": amanda, "rating": 5})
+    assert review.status_code in (200, 201), review.text
+    storage = AsyncMock()
+
+    with patch("app.api.listings.delete_all_images_from_storage", new=storage):
+        deleted = await call("delete", f"/api/listings/clothes/{dress}", amanda)
+
+    assert deleted.status_code == 200, deleted.text
+    assert await row(create_db_pool, "clothes", dress) is None
+    assert await create_db_pool.fetchval("SELECT COUNT(*) FROM images WHERE listing_id = $1", dress) == 0
+    assert storage.await_args.args[0] == [f"https://storage.googleapis.com/swapwithus-listing-images/clothes/{dress}.jpg"]
+    # the swap and the review are untouched
+    assert await create_db_pool.fetchval("SELECT status FROM swap_chains WHERE chain_id = $1", chain_id) == "completed"
+    assert await create_db_pool.fetchval("SELECT COUNT(*) FROM reviews WHERE swap_id = $1", chain_id) == 1
+    # Xavier's swaps page still names the item, without a photo
+    legs = (await call("get", f"/api/swaps/{chain_id}", xavier)).json()["legs"]
+    dress_leg = next(leg for leg in legs if leg["listing_id"] == dress)
+    assert (dress_leg["listing_title"], dress_leg["listing_image"]) == ("Red dress", None)
+    # Amanda's public profile: the line, no photo, no place, marked deleted (no link)
+    profile = (await call("get", f"/api/users/{amanda}/listings")).json()["listings"]
+    line = next(item for item in profile if item["listingId"] == dress)
+    assert (line["title"], line["category"], line["status"], line["deleted"]) == ("Red dress", "clothes", "swapped", True)
+    assert (line["heroImageUrl"], line["city"], line["country"]) == (None, None, None)
+    # the counts on the profile don't change
+    assert (await call("get", f"/api/users/{amanda}")).json()["totalSwapsCompleted"] == 1
+
+
+async def test_a_deleted_gift_shows_as_given_on_the_profile(create_db_pool):
+    amanda, suzanne = await add_user(create_db_pool), await add_user(create_db_pool)
+    lamp = await listing(create_db_pool, amanda, "others", title="Floor lamp", offer_type="free")
+    created = await call("post", "/api/swaps", suzanne, json={"theirListingId": lamp, "theirListingCategory": "others"})
+    chain_id = created.json()["chain_id"]
+    assert (await call("post", f"/api/swaps/{chain_id}/accept", amanda)).status_code == 200
+    assert (await call("post", f"/api/swaps/{chain_id}/confirm-receipt", suzanne)).status_code == 200
+
+    with patch("app.api.listings.delete_all_images_from_storage", new=AsyncMock()):
+        assert (await call("delete", f"/api/listings/others/{lamp}", amanda)).status_code == 200
+
+    profile = (await call("get", f"/api/users/{amanda}/listings")).json()["listings"]
+    assert [(i["title"], i["status"], i.get("deleted")) for i in profile if i["listingId"] == lamp] == [
+        ("Floor lamp", "given", True)
+    ]
+    # Suzanne received it; it never appears on her profile
+    assert lamp not in {i["listingId"] for i in (await call("get", f"/api/users/{suzanne}/listings")).json()["listings"]}
+
+
+async def test_the_saved_title_is_the_one_at_handover(create_db_pool):
+    """Proposed as "Red dress", renamed "Red silk dress" before the handover, then deleted."""
+    amanda, xavier = await add_user(create_db_pool), await add_user(create_db_pool)
+    dress = await listing(create_db_pool, amanda, "clothes", title="Red dress")
+    book = await listing(create_db_pool, xavier, "books", exchange_mode="permanent")
+    created = await call("post", "/api/swaps", xavier, json={
+        "myListingId": book, "myListingCategory": "books", "theirListingId": dress, "theirListingCategory": "clothes",
+    })
+    chain_id = created.json()["chain_id"]
+    saved = "SELECT listing_title FROM swap_legs WHERE chain_id = $1 AND listing_id = $2"
+    assert await create_db_pool.fetchval(saved, chain_id, dress) == "Red dress"
+
+    await create_db_pool.execute("UPDATE clothes SET title = 'Red silk dress' WHERE listing_id = $1", dress)
+    assert (await call("post", f"/api/swaps/{chain_id}/accept", amanda)).status_code == 200
+    for uid in (xavier, amanda):
+        assert (await call("post", f"/api/swaps/{chain_id}/confirm-receipt", uid)).status_code == 200
+
+    assert await create_db_pool.fetchval(saved, chain_id, dress) == "Red silk dress"
 
 
 async def test_a_swapped_item_cannot_be_requested_again(create_db_pool):

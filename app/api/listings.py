@@ -13,7 +13,7 @@ from typing import List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ValidationError
 
-from app.constants import (ACCOUNT_HAS_NO_EMAIL, HISTORY_STATUSES, LISTING_CATEGORIES,
+from app.constants import (ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES,
                            OWNER_LOCKED_STATUSES)
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
@@ -514,13 +514,6 @@ async def delete_listing(
 
         if listing["owner_firebase_uid"] != user_uid:
             raise HTTPException(403, "You don't own this listing")
-
-        # Swapped, given and lent listings are part of a swap's history (the swap, thank-you
-        # notes and reviews point at them), and they're already hidden from browse
-        if listing["status"] in HISTORY_STATUSES:
-            raise HTTPException(
-                409, f"This listing was {listing['status']} in a completed swap, so it's kept as history"
-            )
 
         cancelled_swaps = []
         try:

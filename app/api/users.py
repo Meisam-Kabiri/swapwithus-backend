@@ -7,7 +7,8 @@ from fastapi.responses import JSONResponse
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES
-from app.services.moderation import not_from_banned_owner_sql
+from app.services.moderation import ACTIVE_BAN_SQL, not_from_banned_owner_sql
+from app.services.swap_chain_service import status_after_completion
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
                                  get_optional_firebase_uid)
 from app.middleware.rate_limit import limiter
@@ -217,6 +218,38 @@ async def get_user_listings(uid: str, request: Request):
                     # "No image" on every card while this was sent as hero_image_url)
                     listing_dict["heroImageUrl"] = listing_dict.pop("hero_image_url")
                     all_listings.append(listing_dict)
+
+            # Items this user gave in a completed swap whose listing they deleted since: only the
+            # line ("Red dress, Clothes, given"), from the title saved on the swap. No photo or place
+            listing_gone = " AND ".join(
+                f"NOT EXISTS (SELECT 1 FROM {c} WHERE listing_id = l.listing_id)" for c in LISTING_CATEGORIES
+            )
+            past = await conn.fetch(
+                f"""
+                SELECT l.listing_id, l.category, l.listing_title, c.completed_at,
+                       (SELECT COUNT(*) FROM swap_legs x WHERE x.chain_id = c.chain_id) AS legs
+                FROM swap_legs l JOIN swap_chains c ON c.chain_id = l.chain_id
+                WHERE c.status = 'completed' AND l.from_user = $1 AND {listing_gone}
+                  AND NOT EXISTS (SELECT 1 FROM users u WHERE u.owner_firebase_uid = $1 AND {ACTIVE_BAN_SQL})
+                """,
+                uid,
+            )
+            for row in past:
+                status = status_after_completion(row["category"], row["legs"], None)
+                if status == "published":  # a home or caravan stay: not an item that changed hands
+                    continue
+                all_listings.append({
+                    "listingId": str(row["listing_id"]),
+                    "category": row["category"],
+                    "title": row["listing_title"],
+                    "city": None,
+                    "country": None,
+                    "created_at": row["completed_at"],
+                    # a deleted book's loan setting is gone with it, so it counts as swapped or given
+                    "status": status,
+                    "heroImageUrl": None,
+                    "deleted": True,  # the listing page no longer exists: show the line, no link
+                })
 
             # Sort all listings by created_at desc
             all_listings.sort(key=lambda x: x["created_at"], reverse=True)
