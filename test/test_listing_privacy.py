@@ -2,7 +2,7 @@ import io
 import json
 from test.factories import (CaravanListingCreateFactory, ClothingListingCreateFactory, add_listing,
                             add_user)
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from app.constants import LISTING_CATEGORIES
 from app.main import app
 from app.middleware.auth import get_optional_firebase_uid
+from app.services.listing_privacy import _accepted_conversations as real_accepted_conversations
 
 ADDRESS_KEYS = {"streetAddress", "postalCode", "latitude", "longitude"}
 OWNER_KEYS = {"email", "name", "profileImage"}
@@ -244,6 +245,31 @@ async def test_accepted_partner_sees_full_identity(create_db_pool):
     profile = await get(f"api/users/{owner}")
     assert profile["name"] == "Ada Lovelace"
     assert profile["profileImage"] == "https://cdn.test/ada.jpg"
+
+
+@pytest.mark.parametrize(
+    "chat_status, revealed",
+    [("pending", False), ("cancelled", False), ("accepted", True), ("completed", True)],
+)
+async def test_chat_status_decides_full_identity_and_it_stays_after_completion(
+    create_db_pool, no_conversations, chat_status, revealed
+):
+    """Only the chat links them (a gift has no leg back, so the database rule doesn't apply).
+    Accepted shows the full name, and it stays once the swap is completed."""
+    owner, _ = await make_home(create_db_pool)
+    guest = await add_user(create_db_pool)
+    chat = MagicMock()
+    chat.to_dict.return_value = {"participants": [guest, owner], "status": chat_status}
+    chats_db = MagicMock()
+    chats_db.collection.return_value.where.return_value.stream.return_value = [chat]
+    no_conversations.side_effect = real_accepted_conversations  # the real filter, on a fake Firestore
+    view_as(guest)
+
+    with patch("app.services.listing_privacy._conversations_db", chats_db):
+        profile = await get(f"api/users/{owner}")
+
+    assert profile["name"] == ("Ada Lovelace" if revealed else "Ada")
+    assert profile["profileImage"] == ("https://cdn.test/ada.jpg" if revealed else None)
 
 
 async def test_being_named_in_a_chain_does_not_unlock_a_stranger(create_db_pool):

@@ -39,6 +39,8 @@ def first_name_only(name: str | None) -> str | None:
 
 
 def _accepted_conversations(viewer_uid: str) -> list[dict]:
+    """The viewer's chats whose swap went ahead: accepted, or accepted and then completed
+    (the same statuses as for swaps in the database, so details don't disappear once it's done)."""
     conversations = (
         _conversations_db.collection("conversations")
         .where("participants", "array_contains", viewer_uid)
@@ -47,7 +49,7 @@ def _accepted_conversations(viewer_uid: str) -> list[dict]:
     accepted = []
     for conversation in conversations:
         data = conversation.to_dict()
-        if data.get("status") == "accepted":
+        if data.get("status") in _REVEALING_CHAIN_STATUSES:
             accepted.append(data)
     return accepted
 
