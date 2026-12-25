@@ -47,6 +47,7 @@ MAX_OPEN_FREE_REQUESTS = 5
 MAX_FREE_REQUESTS_PER_WEEK = 10
 
 DECLINED_BECAUSE_TAKEN = "The item went to someone else"
+ITEM_NO_LONGER_AVAILABLE = "The item is no longer available"
 
 
 class RequestLimitReached(Exception):
@@ -68,6 +69,22 @@ async def listings_already_in_active_chain(conn, listing_ids: list[str]) -> set[
         list(LOCKING_STATUSES),
     )
     return {str(r["listing_id"]) for r in rows}
+
+
+async def cancel_pending_requests_for_listing(conn, listing_id: str) -> list:
+    """The owner paused or deleted this item: requests still waiting for an answer can't go ahead.
+    Accepted swaps aren't touched here. Returns the cancelled chain ids (for update_chat_status)."""
+    rows = await conn.fetch(
+        """
+        UPDATE swap_chains
+        SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = $2, updated_at = NOW()
+        WHERE status = 'pending' AND chain_id IN (SELECT chain_id FROM swap_legs WHERE listing_id = $1::uuid)
+        RETURNING chain_id
+        """,
+        listing_id,
+        ITEM_NO_LONGER_AVAILABLE,
+    )
+    return [row["chain_id"] for row in rows]
 
 
 async def find_suggested_chains(conn, user_uid: str, max_length: int = 3) -> list[dict]:
@@ -150,7 +167,7 @@ async def _assert_listings_available(conn, legs: list[SwapEdge]) -> None:
             leg.listing_id,
         )
         if row is None:
-            raise LookupError(f"Listing {leg.listing_id} not found")
+            raise LookupError("This item is no longer available")
         if row["status"] != "published" or not row["owner_ok"]:
             raise ValueError("This item is no longer available")
 
@@ -286,7 +303,7 @@ async def propose_suggested_chain(conn, user_uid: str, legs: list[SwapEdge]) -> 
     for leg in legs:
         owner = await get_listing_owner(conn, leg.category, leg.listing_id)
         if owner is None:
-            raise LookupError(f"Listing {leg.listing_id} not found")
+            raise LookupError("This item is no longer available")
         if owner != leg.from_user:
             raise ValueError(f"Listing {leg.listing_id} is not owned by {leg.from_user}")
 

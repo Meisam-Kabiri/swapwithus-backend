@@ -69,6 +69,7 @@ jobs:
           test/test_free_items.py
           test/test_swap_list_details.py
           test/test_chat_status.py
+          test/test_listing_changes_and_swaps.py
           test/test_reviews_and_thanks.py
           test/test_admin.py
           test/test_listing_image_ownership.py

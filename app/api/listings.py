@@ -26,7 +26,10 @@ from app.models.offer_rules import OFFER_RULE_COLUMNS, offer_rule_error
 from app.services.places import place_error
 from app.services.gcp_image_service import (delete_all_images_from_storage,
                                             delete_image_from_storage, upload_photo_to_storage)
+from app.services.chat_status import update_chat_status
 from app.services.moderation import is_banned
+from app.services.swap_chain_service import (cancel_pending_requests_for_listing,
+                                              listings_already_in_active_chain)
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
                                           can_view_exact_location)
 from app.services.wishlist_matcher import match_new_listing_against_wishlists
@@ -519,8 +522,16 @@ async def delete_listing(
                 409, f"This listing was {listing['status']} in a completed swap, so it's kept as history"
             )
 
+        cancelled_swaps = []
         try:
             async with conn.transaction():
+                # Locked, so a request can't be accepted while the item is being deleted
+                await conn.execute(f"SELECT 1 FROM {category} WHERE listing_id = $1 FOR UPDATE", listing_id)
+                if await listings_already_in_active_chain(conn, [listing_id]):
+                    raise HTTPException(
+                        409, "This item is promised in an accepted swap. Cancel the swap first, then delete it."
+                    )
+                cancelled_swaps = await cancel_pending_requests_for_listing(conn, listing_id)
                 await conn.execute(f"DELETE FROM {category} WHERE listing_id = $1", listing_id)
                 await conn.execute("DELETE FROM favorites WHERE listing_id = $1", listing_id)
                 deleted_images = await conn.fetch(
@@ -530,9 +541,12 @@ async def delete_listing(
                     f"Successfully deleted listing: {listing_id} from {category}, favorites, and images"
                 )
 
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Error deleting listing: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail="Failed to delete listing")
+        await update_chat_status(conn, cancelled_swaps)
 
         # Delete from storage after DB transaction
         try:
@@ -738,6 +752,7 @@ async def update_home_listing(
             updated_at = NOW()
     """
     removed_urls: list[str] = []
+    cancelled_swaps = []
     try:
         async with get_pool_from_request(request).acquire() as conn:
             async with conn.transaction():
@@ -746,6 +761,10 @@ async def update_home_listing(
                     listing_data_dict, category, "listing_id", listing_id
                 )
                 await conn.execute(update_query, *update_values)
+
+                # Paused (or anything but published): nobody can get it now, so open requests end
+                if listing_data_dict.get("status", "published") != "published":
+                    cancelled_swaps = await cancel_pending_requests_for_listing(conn, listing_id)
 
                 # Delete removed images from DB. Only URLs that really belonged to this
                 # listing come back, and only those may be deleted from storage below.
@@ -791,6 +810,10 @@ async def update_home_listing(
             except Exception as cleanup_error:
                 logger.error(f"Failed to cleanup uploaded images: {cleanup_error}")
         raise HTTPException(status_code=500, detail="Failed to update listing. Please try again.")
+
+    if cancelled_swaps:
+        async with get_pool_from_request(request).acquire() as conn:
+            await update_chat_status(conn, cancelled_swaps)
 
     # Delete removed images from storage after successful DB transaction
     if removed_urls:
