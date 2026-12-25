@@ -85,6 +85,22 @@ async def test_liking_twice_keeps_one_favorite(create_db_pool):
     assert count == 1
 
 
+@pytest.mark.parametrize("category", LISTING_CATEGORIES)
+async def test_you_cannot_favorite_your_own_listing(create_db_pool, category):
+    owner = await add_user(create_db_pool)
+    listing_id = await add_listing(create_db_pool, owner, category, num_images=0, **SAFE_OVERRIDES.get(category, {}))
+    login_as(owner)
+
+    async with client() as c:
+        response = await c.post("/api/favorites", json={"listing_id": listing_id})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "You can't favorite your own listing"
+    assert await create_db_pool.fetchval(
+        "SELECT COUNT(*) FROM favorites WHERE owner_firebase_uid = $1", owner
+    ) == 0
+
+
 async def test_unknown_listing_is_404_not_500(create_db_pool):
     login_as(await add_user(create_db_pool))
     async with client() as c:

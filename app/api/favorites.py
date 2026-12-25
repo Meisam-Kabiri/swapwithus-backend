@@ -73,6 +73,10 @@ async def add_favorite(
         category = await find_listing_category(conn, listing_id)
         if not category:
             raise HTTPException(status_code=404, detail="Listing not found")
+        # category is one of LISTING_CATEGORIES (from find_listing_category), safe as a table name
+        owner = await conn.fetchval(f"SELECT owner_firebase_uid FROM {category} WHERE listing_id = $1", listing_id)
+        if owner == user_id:
+            raise HTTPException(status_code=400, detail="You can't favorite your own listing")
         try:
             await conn.execute(add_favorite_query, user_id, listing_id, category)
             return {"message": "Listing added to favorites"}
