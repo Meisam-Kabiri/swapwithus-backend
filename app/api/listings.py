@@ -77,6 +77,24 @@ def _parse_listing(model: type[BaseModel], listing_json: str) -> BaseModel:
         )
 
 
+def _category_of(listing_json: str) -> str:
+    """The category named in the listing form field. Broken JSON is the sender's mistake: 422."""
+    try:
+        data = json.loads(listing_json)
+    except ValueError:
+        raise HTTPException(422, "The listing data isn't valid JSON") from None
+    category = data.get("category") if isinstance(data, dict) else None
+    return category.lower() if isinstance(category, str) else ""
+
+
+def _check_listing_id(listing_id: str) -> None:
+    """A listing id that isn't a UUID can't exist: 404, instead of a database error (500)."""
+    try:
+        uuid.UUID(listing_id)
+    except ValueError:
+        raise HTTPException(404, "Listing not found") from None
+
+
 @router.get("/me")
 @limiter.limit("60/minute")
 async def get_my_all_listings(
@@ -152,7 +170,7 @@ async def create_listing(
     """
     user_uid = firebase_user.uid
 
-    category = json.loads(listing).get("category", "").lower()
+    category = _category_of(listing)
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
     if category not in LIVE_CATEGORIES:
@@ -189,7 +207,7 @@ async def create_listing(
         # The owner is whoever the login token says
         listing_data_dict["owner_firebase_uid"] = user_uid
 
-        metadata_collection = ImageMetadataCollection.model_validate_json(listing)
+        metadata_collection = _parse_listing(ImageMetadataCollection, listing)
         metadata_collection_dict = metadata_collection.model_dump(exclude_none=True)
         images_metadata = metadata_collection_dict["images_metadata"]
 
@@ -331,8 +349,8 @@ async def create_listing(
                         record["category"],
                         record["public_url"],
                         record["cdn_url"],
-                        record["tag"],
-                        record["caption"],
+                        record.get("tag"),
+                        record.get("caption"),
                         record["is_hero"],
                         record["sort_order"],
                     )
@@ -408,6 +426,7 @@ async def get_listing_detail(
     category = category.lower()
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    _check_listing_id(listing_id)
     if category not in LIVE_CATEGORIES:
         raise HTTPException(404, "Listing not found")
 
@@ -474,6 +493,7 @@ async def mark_listing_returned(
     """A lent item came back: its owner makes it available again (lent -> published)."""
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    _check_listing_id(listing_id)
     if category not in LIVE_CATEGORIES:
         raise HTTPException(404, "Listing not found")
 
@@ -513,6 +533,7 @@ async def delete_listing(
 
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    _check_listing_id(listing_id)
 
     async with get_pool_from_request(request).acquire() as conn:
         # Authorization - verify user owns the listing
@@ -583,6 +604,7 @@ async def update_home_listing(
     """
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
+    _check_listing_id(listing_id)
     if category not in LIVE_CATEGORIES:
         raise HTTPException(400, CATEGORY_NOT_OPEN)
 
@@ -642,7 +664,7 @@ async def update_home_listing(
         hint = " Use 'mark as returned' when it's back." if current["status"] == "lent" else ""
         raise HTTPException(409, f"This listing was {current['status']} in a swap.{hint}")
 
-    metadata_collection = ImageMetadataCollection.model_validate_json(listing)
+    metadata_collection = _parse_listing(ImageMetadataCollection, listing)
     metadata_collection_dict = metadata_collection.model_dump(exclude_none=True)
     images_metadata = metadata_collection_dict["images_metadata"]
     deleted_urls = metadata_collection_dict.get("deleted_public_urls", [])

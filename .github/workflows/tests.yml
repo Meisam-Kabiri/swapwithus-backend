@@ -86,6 +86,7 @@ jobs:
           test/test_api_browse.py
           test/test_search.py
           test/test_live_categories.py
+          test/test_bad_input.py
           test/test_upload_checks_real_images.py
           test/test_paused_listing_visibility.py
           test/test_pass_it_on_rules.py

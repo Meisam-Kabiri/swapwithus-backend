@@ -28,6 +28,34 @@ MAX_AUDIO_SIZE = 10 * 1024 * 1024  # 10MB
 
 _MESSAGING_EXECUTOR = ThreadPoolExecutor(max_workers=5)
 
+_MP4_BOXES = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip")  # bytes 4-8 of MP4/QuickTime files
+_WEBM = b"\x1a\x45\xdf\xa3"
+
+
+def _matches_type(content_type: str, head: bytes) -> bool:
+    """
+    The content type comes from the sender and can say anything, so the file's first bytes must
+    match it (a text or HTML file labelled image/png is refused).
+    """
+    checks = {
+        "image/jpeg": lambda h: h.startswith(b"\xff\xd8\xff"),
+        "image/jpg": lambda h: h.startswith(b"\xff\xd8\xff"),
+        "image/png": lambda h: h.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/gif": lambda h: h.startswith((b"GIF87a", b"GIF89a")),
+        "image/webp": lambda h: h[:4] == b"RIFF" and h[8:12] == b"WEBP",
+        "video/mp4": lambda h: h[4:8] in _MP4_BOXES,
+        "video/quicktime": lambda h: h[4:8] in _MP4_BOXES,
+        "video/x-m4v": lambda h: h[4:8] in _MP4_BOXES,
+        "video/webm": lambda h: h.startswith(_WEBM),
+        "audio/webm": lambda h: h.startswith(_WEBM),
+        "audio/mpeg": lambda h: h.startswith(b"ID3") or (len(h) > 1 and h[0] == 0xFF and h[1] & 0xE0 == 0xE0),
+        "audio/mp3": lambda h: h.startswith(b"ID3") or (len(h) > 1 and h[0] == 0xFF and h[1] & 0xE0 == 0xE0),
+        "audio/wav": lambda h: h[:4] == b"RIFF" and h[8:12] == b"WAVE",
+        "audio/ogg": lambda h: h.startswith(b"OggS"),
+    }
+    check = checks.get(content_type)
+    return bool(check and check(head))
+
 # Chat media links are short-lived: the backend makes a fresh one each time a chat is opened,
 # so a leaked link stops working after this time.
 MEDIA_LINK_LIFETIME = timedelta(hours=1)
@@ -165,6 +193,8 @@ async def upload_message_media(
 
     await file.seek(0)
     file_content = await file.read()
+    if not _matches_type(file.content_type or "", file_content[:16]):
+        raise HTTPException(status_code=400, detail="The file doesn't match its type")
 
     import asyncio
     loop = asyncio.get_event_loop()

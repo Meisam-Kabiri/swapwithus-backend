@@ -5,6 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models.utils import snake_to_camel
 
 
+MAX_MESSAGE_LENGTH = 2000
+
+
 class CreateConversationRequest(BaseModel):
     model_config = ConfigDict(alias_generator=snake_to_camel, populate_by_name=True)
 
@@ -13,7 +16,7 @@ class CreateConversationRequest(BaseModel):
     recipient_listing_id: str | None = None
     requester_listing_category: str | None = None
     recipient_listing_category: str | None = None
-    initial_message: Annotated[str, Field(min_length=1, max_length=2000)]
+    initial_message: Annotated[str, Field(min_length=1, max_length=MAX_MESSAGE_LENGTH)]
     media_url: str | None = None
     media_type: Literal["image", "video"] | None = None
 

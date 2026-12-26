@@ -29,6 +29,7 @@ from app.services.chat_cleanup import is_closed
 from app.models.message import (
     CreateConversationRequest,
     MediaLinksRequest,
+    MAX_MESSAGE_LENGTH,
     SendMessageRequest,
 )
 from app.services.messaging_media_service import (
@@ -408,6 +409,8 @@ async def send_message(
     # Validate at least text or media is provided
     if (not text or not text.strip()) and not media:
         raise HTTPException(status_code=400, detail="Message must contain text or media")
+    if text and len(text.strip()) > MAX_MESSAGE_LENGTH:
+        raise HTTPException(status_code=422, detail=f"Message is too long (max {MAX_MESSAGE_LENGTH} characters)")
 
     try:
         # Get conversation and verify participation

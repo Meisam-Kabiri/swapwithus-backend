@@ -113,7 +113,7 @@ async def browse_homes(
     if selected_category != "all" and selected_category not in LISTING_CATEGORIES:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid category. Must be 'all' or one of: {', '.join(LISTING_CATEGORIES)}.",
+            detail=f"Invalid category. Must be 'all' or one of: {', '.join(LIVE_CATEGORIES)}.",
         )
     if selected_category != "all" and selected_category not in LIVE_CATEGORIES:
         raise HTTPException(status_code=400, detail=CATEGORY_NOT_OPEN)
