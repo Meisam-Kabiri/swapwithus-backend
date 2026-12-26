@@ -31,23 +31,34 @@ router = APIRouter(prefix="/users", tags=["users"])
 @limiter.limit("100/minute")
 async def get_my_user_data(
     request: Request,
-    uid: str = Depends(extract_firebase_user_uid),
+    firebase_user: FirebaseUser = Depends(get_firebase_user),
 ):
     """
     Get current user's own profile data
     UID is extracted from Firebase token, not from URL
+
+    Also keeps users.is_email_verified in step with the token: it is saved at sign-up and
+    otherwise never changes, but Firebase marks an email verified later (verification link,
+    password reset link) and unverified again after an email change.
     """
     query = """
         SELECT owner_firebase_uid, email, name, profile_image, phone_country_code, phone_number,
-               linkedin_url, instagram_id, facebook_id, languages, created_at, updated_at
+               linkedin_url, instagram_id, facebook_id, languages, created_at, updated_at,
+               is_email_verified
         FROM users
         WHERE owner_firebase_uid = $1
     """
     async with get_pool_from_request(request).acquire() as conn:
-        user_row = await conn.fetchrow(query, uid)
+        user_row = await conn.fetchrow(query, firebase_user.uid)
         if not user_row:
             raise HTTPException(status_code=404, detail="User not found")
-        return dict(user_row)
+        if user_row["is_email_verified"] != firebase_user.email_verified:
+            await conn.execute(
+                "UPDATE users SET is_email_verified = $1 WHERE owner_firebase_uid = $2",
+                firebase_user.email_verified,
+                firebase_user.uid,
+            )
+        return {**dict(user_row), "is_email_verified": firebase_user.email_verified}
 
 
 @router.patch("/me")
