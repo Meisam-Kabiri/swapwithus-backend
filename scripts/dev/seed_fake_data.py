@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from app.database.connection import create_asyncpg_pool  # noqa: E402
 from test.factories import add_listing, add_user, fake  # noqa: E402
 from app.constants import LIVE_CATEGORIES, OFFER_TYPE_CATEGORIES  # noqa: E402
-from app.services.places import _db  # noqa: E402
+from app.services.places import _query  # noqa: E402
 
 FIREBASE_AUTH_EMULATOR_HOST = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099")
 SIGNUP_URL = (
@@ -144,10 +144,10 @@ async def seed_images(pool, owner_uid: str, listing_id: str, category: str, coun
 
 def seed_place() -> dict:
     """A real place as the API saves it: a country code and one of its 30 biggest cities."""
-    (code,) = random.choice(_db().execute("SELECT DISTINCT country FROM cities").fetchall())
-    biggest = _db().execute(
+    (code,) = random.choice(_query("SELECT DISTINCT country FROM cities", ()))
+    biggest = _query(
         "SELECT name FROM cities WHERE country = ? AND is_main = 1 ORDER BY population DESC LIMIT 30", (code,)
-    ).fetchall()
+    )
     return {"country": code, "city": random.choice(biggest)[0]}
 
 
