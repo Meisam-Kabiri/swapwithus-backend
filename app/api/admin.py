@@ -667,6 +667,60 @@ async def dismiss_report(
     return {"success": True, "message": f"Report {report_id} dismissed"}
 
 
+# ==================== BANK CHECKS ====================
+
+
+@router.get("/bank-checks")
+@limiter.limit("100/minute")
+async def list_bank_checks_to_review(request: Request, conn: asyncpg.Connection = Depends(get_db_conn)):
+    """Paid 1 euro checks that need a person: name unclear or missing, or account used before."""
+    rows = await conn.fetch(
+        """
+        SELECT b.payment_id, b.user_uid, b.payer_name, b.created_at, u.name AS profile_name, u.email,
+               EXISTS (SELECT 1 FROM bank_checks o
+                       WHERE o.account_hash = b.account_hash AND o.user_uid != b.user_uid) AS account_used_before
+        FROM bank_checks b JOIN users u ON u.owner_firebase_uid = b.user_uid
+        WHERE b.status = 'review' AND u.deleted_at IS NULL
+        ORDER BY b.created_at LIMIT 100
+        """
+    )
+    return [dict(r) for r in rows]
+
+
+@router.post("/bank-checks/{payment_id}/{decision}")
+@limiter.limit("60/hour")
+async def decide_bank_check(
+    request: Request,
+    payment_id: str,
+    decision: Literal["approve", "refuse"],
+    admin_uid: str = Depends(verify_admin),
+    conn: asyncpg.Connection = Depends(get_db_conn),
+):
+    """Give or refuse the badge. It can't be given when the bank sent no name."""
+    async with conn.transaction():
+        check = await conn.fetchrow(
+            "SELECT user_uid, payer_name FROM bank_checks"
+            " WHERE payment_id = $1 AND status = 'review' FOR UPDATE",
+            payment_id,
+        )
+        if not check:
+            raise HTTPException(status_code=404, detail="Nothing to review for this payment")
+        if decision == "approve":
+            if not check["payer_name"]:
+                raise HTTPException(status_code=400, detail="The bank sent no name, so this can't be approved")
+            await conn.execute(
+                "UPDATE users SET is_banking_verified = TRUE WHERE owner_firebase_uid = $1", check["user_uid"]
+            )
+        await conn.execute(
+            "UPDATE bank_checks SET status = $2, updated_at = NOW() WHERE payment_id = $1",
+            payment_id, "passed" if decision == "approve" else "failed",
+        )
+        await moderation.log_admin_action(
+            conn, admin_uid, f"{decision}_bank_check", "user", check["user_uid"], details={"payment_id": payment_id}
+        )
+    return {"success": True}
+
+
 # ==================== SWAP MANAGEMENT ====================
 
 
