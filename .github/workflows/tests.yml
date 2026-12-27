@@ -80,7 +80,7 @@ jobs:
           test/test_user_email_from_token.py
           test/test_verified_email_required.py
           test/test_profile_photo.py
-          test/test_login_token_logging.py test/test_rate_limit_client_ip.py
+          test/test_login_token_logging.py test/test_rate_limit_client_ip.py test/test_public_profile.py
           test/test_identity_from_token.py
           test/test_api_users.py
           test/test_logging_context.py

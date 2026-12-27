@@ -202,13 +202,15 @@ async def get_user_data(
     Get another user's PUBLIC profile data (for viewing their listings)
     Returns limited public information + stats calculated from reviews.
     Full name only for the user themselves and the other side of an accepted swap; everyone
-    else gets the first name. The photo is shown to any logged-in member (a face builds trust
-    before a swap; decided 2026-12-27), never to logged-out visitors.
+    else gets the first name. The photo and the LinkedIn link are shown to any logged-in member
+    (a face builds trust before a swap; decided 2026-12-27; LinkedIn shows the full name, so the
+    same rule), never to logged-out visitors. Member since and email verified: everyone.
     """
     async with get_pool_from_request(request).acquire() as conn:
         # Get basic user info
         user_row = await conn.fetchrow(
-            "SELECT owner_firebase_uid, name, profile_image, languages FROM users"
+            "SELECT owner_firebase_uid, name, profile_image, languages, linkedin_url, created_at,"
+            " is_email_verified FROM users"
             " WHERE owner_firebase_uid = $1 AND deleted_at IS NULL",  # a deleted account has no profile
             uid
         )
@@ -262,6 +264,9 @@ async def get_user_data(
             "name": user_row["name"] if show_full_identity else first_name_only(user_row["name"]),
             "profileImage": await photo_link(user_row["profile_image"]) if viewer_uid else None,
             "languages": user_row["languages"],
+            "linkedinUrl": user_row["linkedin_url"] if viewer_uid else None,
+            "memberSince": user_row["created_at"].strftime("%Y-%m") if user_row["created_at"] else None,
+            "emailVerified": bool(user_row["is_email_verified"]),
             "totalReviews": total_reviews,
             "averageRating": average_rating,
             "totalSwapsCompleted": total_swaps,
