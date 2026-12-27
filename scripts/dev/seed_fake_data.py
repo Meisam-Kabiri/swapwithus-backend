@@ -117,7 +117,9 @@ def placeholder_image_url(seed: int) -> str:
 async def create_emulator_user(session: aiohttp.ClientSession, email: str, password: str) -> str:
     async with session.post(
         SIGNUP_URL,
-        json={"email": email, "password": password, "returnSecureToken": True},
+        # Emulator admin access, so the email starts confirmed: swap requests need that
+        headers={"Authorization": "Bearer owner"},
+        json={"email": email, "password": password, "emailVerified": True},
     ) as resp:
         if resp.status != 200:
             text = await resp.text()
