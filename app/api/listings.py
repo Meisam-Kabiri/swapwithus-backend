@@ -18,7 +18,7 @@ from app.constants import (ACCOUNT_HAS_NO_EMAIL, CATEGORY_NOT_OPEN, LISTING_CATE
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
-                                 get_optional_firebase_uid)
+                                 get_optional_firebase_uid, require_verified_email)
 from app.middleware.rate_limit import limiter
 from app.models.image import ImageMetadataCollection
 from app.models.listing_registry import LISTING_MODELS
@@ -33,34 +33,13 @@ from app.services.swap_chain_service import (cancel_pending_requests_for_listing
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
                                           can_view_exact_location)
 from app.services.wishlist_matcher import match_new_listing_against_wishlists
+from app.utils.image_check import check_image
 from app.utils.cdn_auth import build_cdn_image_url, cdn_url_sql
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 router = APIRouter(prefix="/listings", tags=["listings"])
-
-# First bytes of every real JPEG and PNG file. The content type comes from the browser and
-# can say anything, so the file itself is checked too.
-IMAGE_SIGNATURES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
-
-
-def _check_image(image: UploadFile) -> None:
-    """Refuse anything that isn't a real JPEG or PNG under 5 MB."""
-    signature = IMAGE_SIGNATURES.get(image.content_type or "")
-    if signature is None:
-        raise HTTPException(400, "Only JPEG and PNG images are allowed")
-
-    image.file.seek(0)
-    if image.file.read(len(signature)) != signature:
-        raise HTTPException(400, "Only JPEG and PNG images are allowed")
-
-    image.file.seek(0, 2)  # Move to end of file to get size
-    size = image.file.tell()
-    image.file.seek(0)  # Reset to start for future reads
-    if size > MAX_IMAGE_BYTES:
-        raise HTTPException(400, "Each image must be less than 5MB")
 
 
 def _parse_listing(model: type[BaseModel], listing_json: str) -> BaseModel:
@@ -154,7 +133,7 @@ async def get_my_all_listings(
         raise HTTPException(status_code=500, detail="Failed to fetch listings")
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_verified_email)])
 @limiter.limit("15/hour")
 async def create_listing(
     request: Request,
@@ -163,10 +142,12 @@ async def create_listing(
     firebase_user: FirebaseUser = Depends(get_firebase_user),
 ):
     """
-    Create a new home listing with images.
+    Create a listing in any open category (books, clothes, others; homes and caravans are
+    closed for now, see LIVE_CATEGORIES), with its photos.
 
-    Uploads images to cloud storage in parallel, then saves listing and image
-    metadata to the database. Supports up to 20 images per listing.
+    Checks the fields for that category, the city and the photos (real JPEG/PNG, under 5 MB,
+    at most 20), uploads the photos in parallel, then saves the listing and its photo records.
+    Creates the user's row first if they don't have one yet. Needs a confirmed email.
     """
     user_uid = firebase_user.uid
 
@@ -219,7 +200,7 @@ async def create_listing(
             raise HTTPException(400, "Image count doesn't match metadata count")
 
         for image in images:
-            _check_image(image)
+            check_image(image)
 
         generated_listing_id = str(uuid.uuid4())
         listing_data_dict["listing_id"] = generated_listing_id
@@ -389,7 +370,7 @@ async def create_listing(
 
         return {
             "id": str(generated_listing_id),
-            "message": "Home listing created successfully",
+            "message": "Listing created successfully",
             "image_count": len(uploaded_urls),
         }
 
@@ -586,9 +567,9 @@ async def delete_listing(
     }
 
 
-@router.patch("/{category}/{listing_id}")
+@router.patch("/{category}/{listing_id}", dependencies=[Depends(require_verified_email)])
 @limiter.limit("10/minute")
-async def update_home_listing(
+async def update_listing(
     request: Request,
     category: str,
     listing_id: str,
@@ -597,10 +578,11 @@ async def update_home_listing(
     user_uid: str = Depends(extract_firebase_user_uid),
 ):
     """
-    Update an existing home listing.
+    Edit a listing in any open category.
 
     Supports updating listing details, adding new images, removing old images,
     and modifying image metadata. Only the owner can update their listing.
+    Needs a confirmed email.
     """
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
@@ -695,7 +677,7 @@ async def update_home_listing(
         raise HTTPException(400, "Maximum 20 new images allowed")
 
     for _, image in new_images_with_metadata:
-        _check_image(image)
+        check_image(image)
 
     logger.info(
         f"Updating listing {listing_id}: {new_images_count} new images, {len(deleted_urls)} to delete"

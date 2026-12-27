@@ -11,7 +11,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import app
-from app.middleware.auth import extract_firebase_user_uid
+from app.middleware.auth import FirebaseUser, get_firebase_user
 from app.models.utils import snake_to_camel
 
 PROFILE = """
@@ -40,8 +40,8 @@ def rate_limiter_off():
     app.dependency_overrides.clear()
 
 
-async def save(uid, body):
-    app.dependency_overrides[extract_firebase_user_uid] = lambda: uid
+async def save(uid, body, picture=None):
+    app.dependency_overrides[get_firebase_user] = lambda: FirebaseUser(uid, None, True, None, picture)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         return await c.patch("/api/users/me", json=body)
 
@@ -206,14 +206,14 @@ async def test_wrong_languages_are_refused_and_nothing_changes(create_db_pool, l
 async def test_languages_are_on_my_profile_and_the_public_profile(create_db_pool):
     from unittest.mock import patch
 
-    from app.middleware.auth import get_optional_firebase_uid
+    from app.middleware.auth import FirebaseUser, get_firebase_user, get_optional_firebase_uid
 
     uid = await user_with_full_profile(create_db_pool)
     stranger = await add_user(create_db_pool)
     no_chats = patch("app.services.listing_privacy._accepted_conversations", return_value=[])
     with no_chats:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-            app.dependency_overrides[extract_firebase_user_uid] = lambda: uid
+            app.dependency_overrides[get_firebase_user] = lambda: FirebaseUser(uid, None, True)
             mine = (await c.get("/api/users/me")).json()
             app.dependency_overrides[get_optional_firebase_uid] = lambda: stranger
             public = (await c.get(f"/api/users/{uid}")).json()

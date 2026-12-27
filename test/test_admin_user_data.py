@@ -200,3 +200,29 @@ async def test_delete_needs_a_reason_and_an_existing_user(create_db_pool):
     assert no_reason.status_code == 422
     assert unknown.status_code == 404
     assert await create_db_pool.fetchval("SELECT 1 FROM users WHERE owner_firebase_uid = $1", user) == 1
+
+
+@pytest.mark.parametrize("kind", ["uploaded", "google"])
+async def test_delete_removes_an_uploaded_profile_photo_from_its_bucket(create_db_pool, kind):
+    # Uploaded photos live in the private profile-photos bucket and go with the account; a
+    # Google/Facebook photo is only an address (the picture is theirs), so only the address goes
+    from unittest.mock import MagicMock
+
+    admin = await add_user(create_db_pool, is_admin=True)
+    user = await add_user(create_db_pool)
+    photo = "0123456789abcdef0123456789abcdef.jpg" if kind == "uploaded" else "https://lh3.googleusercontent.com/a/x"
+    await create_db_pool.execute("UPDATE users SET profile_image = $1 WHERE owner_firebase_uid = $2", photo, user)
+    bucket = MagicMock()
+
+    with patch("app.services.profile_photo_service._bucket", return_value=bucket):
+        response = await call("POST", f"/api/admin/users/{user}/delete", admin, json={"reason": "Deletion asked by email"})
+
+    assert response.status_code == 200, response.text
+    assert await create_db_pool.fetchval(
+        "SELECT profile_image FROM users WHERE owner_firebase_uid = $1", user
+    ) is None
+    if kind == "uploaded":
+        bucket.blob.assert_called_once_with(photo)
+        bucket.blob.return_value.delete.assert_called_once()
+    else:
+        bucket.blob.assert_not_called()

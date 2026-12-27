@@ -21,8 +21,9 @@ async def verify_admin(request: Request, uid: str = Depends(extract_firebase_use
         str: The admin user's Firebase UID
     """
     async with get_pool_from_request(request).acquire() as conn:
+        # A deleted account is never an admin, even if its login still works
         is_admin = await conn.fetchval(
-            "SELECT is_admin FROM users WHERE owner_firebase_uid = $1", uid
+            "SELECT is_admin FROM users WHERE owner_firebase_uid = $1 AND deleted_at IS NULL", uid
         )
 
     # One message for both cases, so the response doesn't reveal whether the account exists

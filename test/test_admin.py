@@ -93,6 +93,32 @@ async def test_a_logged_in_user_without_a_users_row_is_not_an_admin(create_db_po
     assert response.status_code == 403
 
 
+async def test_a_deleted_account_is_never_an_admin(create_db_pool):
+    # e.g. an account deleted before is_admin was cleared, whose login still works
+    deleted_admin = await admin(create_db_pool)
+    await create_db_pool.execute(
+        "UPDATE users SET deleted_at = NOW() WHERE owner_firebase_uid = $1", deleted_admin
+    )
+
+    response = await call("get", "/api/admin/stats", deleted_admin)
+
+    assert response.status_code == 403
+
+
+async def test_an_admin_deleting_their_own_account_loses_admin_rights(create_db_pool):
+    # Allowed on purpose (decided 2026-12-27): admin is set up again by hand afterwards
+    me = await admin(create_db_pool)
+
+    deleted = await call("delete", "/api/users/me", me)
+    after = await call("get", "/api/admin/stats", me)
+
+    assert deleted.status_code == 200, deleted.text
+    assert await create_db_pool.fetchval(
+        "SELECT is_admin FROM users WHERE owner_firebase_uid = $1", me
+    ) is False
+    assert after.status_code == 403
+
+
 # ---------- bans are enforced ----------
 
 async def test_a_banned_user_cannot_use_logged_in_endpoints(create_db_pool):
@@ -267,6 +293,41 @@ async def test_resolving_a_report_can_remove_the_listing(create_db_pool):
     assert await log_entries(create_db_pool, report_id) == ["resolve_report"]
 
 
+async def test_removing_a_reported_listing_cancels_its_open_swaps(create_db_pool, setup):
+    boss = await admin(create_db_pool)
+    owner, jacket, report_id = await report_listing(create_db_pool)
+    asker = await add_user(create_db_pool)
+    mine = await add_listing(create_db_pool, asker, "clothes", num_images=0)
+    chain = (await call("post", "/api/swaps", asker, json={
+        "myListingId": mine, "myListingCategory": "clothes",
+        "theirListingId": jacket, "theirListingCategory": "clothes",
+    })).json()["chain_id"]
+
+    resolved = await call("post", f"/api/admin/reports/{report_id}/resolve", boss, json={"action": "delete_content"})
+
+    assert resolved.status_code == 200, resolved.text
+    assert await create_db_pool.fetchval("SELECT status FROM swap_chains WHERE chain_id = $1", chain) == "cancelled"
+    # the asker's own listing is untouched
+    assert await create_db_pool.fetchval("SELECT status FROM clothes WHERE listing_id = $1", mine) == "published"
+
+
+async def test_resolving_with_other_or_warn_only_records_it(create_db_pool):
+    boss = await admin(create_db_pool)
+    for action in ("other", "warn"):
+        owner, jacket, report_id = await report_listing(create_db_pool)
+        resolved = await call("post", f"/api/admin/reports/{report_id}/resolve", boss,
+                              json={"action": action, "notes": "Talked to them by email"})
+
+        assert resolved.status_code == 200, resolved.text
+        row = await create_db_pool.fetchrow(
+            "SELECT status, resolution_action, resolution_notes FROM reports WHERE id = $1", report_id)
+        assert tuple(row) == ("resolved", action, "Talked to them by email")
+        # nothing else happens: the listing stays up and the owner isn't banned
+        assert await create_db_pool.fetchval("SELECT status FROM clothes WHERE listing_id = $1", jacket) == "published"
+        assert await create_db_pool.fetchval("SELECT is_banned FROM users WHERE owner_firebase_uid = $1", owner) is not True
+        assert await log_entries(create_db_pool, report_id) == ["resolve_report"]
+
+
 async def test_a_removed_listing_can_be_restored(create_db_pool):
     boss = await admin(create_db_pool)
     _, jacket, _ = await report_listing(create_db_pool)
@@ -289,6 +350,36 @@ async def test_banning_an_admin_from_a_report_leaves_the_report_open(create_db_p
 
     assert response.status_code == 403
     assert await create_db_pool.fetchval("SELECT status FROM reports WHERE id = $1", report_id) == "pending"
+
+
+async def test_resolving_with_ban_says_the_user_was_banned(create_db_pool):
+    boss = await admin(create_db_pool)
+    owner, _, report_id = await report_listing(create_db_pool)
+    await create_db_pool.execute("UPDATE reports SET reported_uid = $1 WHERE id = $2", owner, report_id)
+
+    response = await call("post", f"/api/admin/reports/{report_id}/resolve", boss, json={"action": "ban_user"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["user_banned"] is True
+    assert await create_db_pool.fetchval("SELECT is_banned FROM users WHERE owner_firebase_uid = $1", owner) is True
+
+
+async def test_a_failed_ban_still_resolves_and_says_so_in_a_200(create_db_pool):
+    # The report is resolved before the ban runs; if the ban then fails the admin must be told,
+    # in a field the page can read (not an error code it would treat as "nothing happened")
+    boss = await admin(create_db_pool)
+    owner, _, report_id = await report_listing(create_db_pool)
+    await create_db_pool.execute("UPDATE reports SET reported_uid = $1 WHERE id = $2", owner, report_id)
+
+    with patch("app.api.admin.moderation.ban_user", side_effect=moderation.ModerationError("User not found", 404)):
+        response = await call("post", f"/api/admin/reports/{report_id}/resolve", boss, json={"action": "ban_user"})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["user_banned"], body["ban_error"]) == (False, "User not found")
+    assert "wasn't banned" in body["message"]
+    assert await create_db_pool.fetchval("SELECT status FROM reports WHERE id = $1", report_id) == "resolved"
+    assert await create_db_pool.fetchval("SELECT is_banned FROM users WHERE owner_firebase_uid = $1", owner) is not True
 
 
 async def test_dismissing_a_report_keeps_the_notes(create_db_pool):

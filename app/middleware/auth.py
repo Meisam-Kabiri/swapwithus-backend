@@ -1,3 +1,4 @@
+import logging
 import os
 from dataclasses import dataclass
 
@@ -6,8 +7,16 @@ from fastapi import HTTPException, Request
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
 
+from app.constants import EMAIL_NOT_VERIFIED
 from app.logging_config import set_log_user
 from app.services.moderation import account_block
+
+logger = logging.getLogger(__name__)
+
+# Token refusals that are part of normal life (expired, signed out, a bad or old token):
+# logged as info. Anything else (e.g. Firebase's signing keys can't be downloaded) means nobody
+# can log in, so it is a warning.
+_NORMAL_TOKEN_ERRORS = (firebase_auth.InvalidIdTokenError, firebase_auth.UserDisabledError)
 
 # A banned user may still delete their account (their right to erasure)
 _ALLOWED_WHILE_BANNED = {("DELETE", "/api/users/me")}
@@ -38,6 +47,11 @@ def _decode_firebase_token(request: Request) -> dict:
     Verify the Firebase token and return its contents
     Raises HTTPException if token is invalid or missing
     """
+    # Several checks can run on one request (login, verified email): decode the token once
+    cached = getattr(request.state, "firebase_token", None)
+    if cached is not None:
+        return cached
+
     auth_header = request.headers.get("Authorization")
 
     if not auth_header or not auth_header.startswith("Bearer "):
@@ -47,11 +61,17 @@ def _decode_firebase_token(request: Request) -> dict:
 
     try:
         decoded_token = firebase_auth.verify_id_token(token)
-    except Exception:
-        # Don't expose Firebase error details to user
+    except Exception as e:
+        # Only the error type goes to the log, never the token (it is a secret); the user
+        # gets no Firebase details
+        if isinstance(e, _NORMAL_TOKEN_ERRORS):
+            logger.info("Login token refused: %s", type(e).__name__)
+        else:
+            logger.warning("Login token check failed: %s", type(e).__name__)
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     set_log_user(decoded_token["uid"])
+    request.state.firebase_token = decoded_token
     return decoded_token
 
 
@@ -102,4 +122,17 @@ async def get_optional_firebase_uid(request: Request) -> str | None:
     except HTTPException:
         return None
 
+
+async def require_verified_email(request: Request) -> None:
+    """
+    Refuse (403) a user whose email isn't confirmed yet, from the token's email_verified.
+
+    Put on listing, messaging, swap, review and wishlist endpoints next to the login check,
+    as dependencies=[Depends(require_verified_email)]. Same rule for every login method:
+    Google confirms the email itself; password and Facebook accounts confirm it through
+    the link Firebase emails. Browsing, the profile, reading chats, favorites, reports and
+    declining or cancelling a swap stay open.
+    """
+    if not _decode_firebase_token(request).get("email_verified", False):
+        raise HTTPException(status_code=403, detail=EMAIL_NOT_VERIFIED)
 

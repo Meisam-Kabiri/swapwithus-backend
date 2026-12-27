@@ -10,6 +10,23 @@ redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
 # redis_client = Redis.from_url(redis_url, decode_responses=True)
 
 
+def client_ip(request: Request) -> str:
+    """
+    The visitor's address, for rate limiting logged-out visitors.
+
+    On Cloud Run every connection comes from Google's front door, so request.client.host is the
+    same for everyone (proven 2026-12-27: one visitor's 30 searches blocked all logged-out
+    visitors). Google appends the real address at the END of X-Forwarded-For; entries before it
+    come from the visitor and can be faked, so take the last one. Cloud Run always sets K_SERVICE.
+    Anywhere else (local, tests) or without the header: the connection's address, as before.
+    """
+    if os.getenv("K_SERVICE"):
+        entries = [e.strip() for e in request.headers.get("x-forwarded-for", "").split(",") if e.strip()]
+        if entries:
+            return entries[-1]
+    return get_remote_address(request)
+
+
 def get_user_or_ip(request: Request) -> str:
     """
     Get unique identifier for rate limiting.
@@ -29,7 +46,7 @@ def get_user_or_ip(request: Request) -> str:
             pass  # Fall through to IP-based limiting
 
     # Fallback to IP for unauthenticated users or invalid tokens
-    return f"ip:{get_remote_address(request)}"
+    return f"ip:{client_ip(request)}"
 
 
 # Universal limiter: Uses user UID for authenticated requests, IP for anonymous

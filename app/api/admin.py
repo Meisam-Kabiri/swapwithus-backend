@@ -33,6 +33,7 @@ from app.services import account_data, moderation
 from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.chat_status import update_chat_status
 from app.services.gcp_image_service import delete_all_images_from_storage
+from app.services.profile_photo_service import delete_profile_photo
 
 logger = logging.getLogger(__name__)
 
@@ -398,9 +399,11 @@ async def delete_user(
         if deleted is None:
             raise HTTPException(status_code=404, detail="User not found")
         photo_urls = deleted.pop("photo_urls")
+        profile_photo = deleted.pop("profile_photo")
         await moderation.log_admin_action(conn, admin_uid, "delete_user", "user", user_id, body.reason, deleted)
 
     photos_removed = await delete_all_images_from_storage(photo_urls)
+    await delete_profile_photo(profile_photo)
     login_deleted = await moderation._firebase(moderation.firebase_auth.delete_user, user_id)
     return {
         "success": True,
@@ -612,24 +615,29 @@ async def resolve_report(
 
     await update_chat_status(conn, cancelled_swaps)
 
-    if resolution.action == "ban_user":
-        # After the report transaction: banning has its own transaction and Firebase calls
-        try:
-            await moderation.ban_user(
-                conn, report["reported_uid"], admin_uid,
-                f"Report #{report_id}: {resolution.notes or report['report_type']}", None,
-            )
-        except moderation.ModerationError as e:
-            raise HTTPException(
-                status_code=e.status_code, detail=f"Report resolved, but the user wasn't banned: {e}"
-            )
-
-    return {
+    result = {
         "success": True,
         "message": f"Report {report_id} resolved",
         "action_taken": resolution.action,
         "resolved_by": admin_uid,
     }
+
+    if resolution.action == "ban_user":
+        # After the report transaction: banning has its own transaction and Firebase calls.
+        # The report stays resolved even if the ban fails, so this answers 200 either way and
+        # says in user_banned / ban_error whether the ban happened: the admin must see that.
+        try:
+            await moderation.ban_user(
+                conn, report["reported_uid"], admin_uid,
+                f"Report #{report_id}: {resolution.notes or report['report_type']}", None,
+            )
+            result["user_banned"] = True
+        except moderation.ModerationError as e:
+            result["user_banned"] = False
+            result["ban_error"] = str(e)
+            result["message"] = f"Report {report_id} resolved, but the user wasn't banned: {e}"
+
+    return result
 
 
 @router.post("/reports/{report_id}/dismiss")

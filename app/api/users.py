@@ -1,12 +1,12 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
-from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES, LIVE_CATEGORIES
+from app.constants import ACCOUNT_HAS_NO_EMAIL, LISTING_CATEGORIES, LIVE_CATEGORIES, PHOTO_ONLY_BY_UPLOAD
 from app.services.moderation import ACTIVE_BAN_SQL, not_from_banned_owner_sql
 from app.services.swap_chain_service import status_after_completion
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
@@ -16,8 +16,11 @@ from app.models.user import UserCreate, UserUpdate
 from app.services.account_data import close_account
 from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.gcp_image_service import delete_all_images_from_storage
+from app.services.profile_photo_service import (delete_profile_photo, is_link_to, photo_link,
+                                                upload_profile_photo)
 from app.services.listing_privacy import can_view_full_identity, first_name_only
 from app.utils.cdn_auth import cdn_url_sql
+from app.utils.image_check import check_image
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -31,23 +34,38 @@ router = APIRouter(prefix="/users", tags=["users"])
 @limiter.limit("100/minute")
 async def get_my_user_data(
     request: Request,
-    uid: str = Depends(extract_firebase_user_uid),
+    firebase_user: FirebaseUser = Depends(get_firebase_user),
 ):
     """
     Get current user's own profile data
     UID is extracted from Firebase token, not from URL
+
+    Also keeps users.is_email_verified in step with the token: it is saved at sign-up and
+    otherwise never changes, but Firebase marks an email verified later (verification link,
+    password reset link) and unverified again after an email change.
     """
     query = """
         SELECT owner_firebase_uid, email, name, profile_image, phone_country_code, phone_number,
-               linkedin_url, instagram_id, facebook_id, languages, created_at, updated_at
+               linkedin_url, instagram_id, facebook_id, languages, created_at, updated_at,
+               is_email_verified
         FROM users
         WHERE owner_firebase_uid = $1
     """
     async with get_pool_from_request(request).acquire() as conn:
-        user_row = await conn.fetchrow(query, uid)
+        user_row = await conn.fetchrow(query, firebase_user.uid)
         if not user_row:
             raise HTTPException(status_code=404, detail="User not found")
-        return dict(user_row)
+        if user_row["is_email_verified"] != firebase_user.email_verified:
+            await conn.execute(
+                "UPDATE users SET is_email_verified = $1 WHERE owner_firebase_uid = $2",
+                firebase_user.email_verified,
+                firebase_user.uid,
+            )
+        return {
+            **dict(user_row),
+            "profile_image": await photo_link(user_row["profile_image"]),
+            "is_email_verified": firebase_user.email_verified,
+        }
 
 
 @router.patch("/me")
@@ -55,14 +73,17 @@ async def get_my_user_data(
 async def update_my_user_data(
     request: Request,
     user: UserUpdate,
-    uid: str = Depends(extract_firebase_user_uid),
+    firebase_user: FirebaseUser = Depends(get_firebase_user),
 ):
     """
     Update current user's own profile data
     UID is extracted from Firebase token, not from URL
 
     All 8 fields must be sent (see UserUpdate); an empty field clears it.
+    The photo is set by POST /me/photo. Here it may only stay as it is, be cleared, or be
+    the person's own Google/Facebook photo from their token: any other address is refused.
     """
+    uid = firebase_user.uid
     query = """
         UPDATE users
         SET
@@ -81,6 +102,14 @@ async def update_my_user_data(
 
     try:
         async with get_pool_from_request(request).acquire() as conn:
+            old_photo = await conn.fetchval(
+                "SELECT profile_image FROM users WHERE owner_firebase_uid = $1", uid
+            )
+            new_photo = user.profile_image
+            if new_photo == old_photo or is_link_to(new_photo, old_photo):
+                new_photo = old_photo  # unchanged (the frontend sends back what it was shown)
+            elif new_photo is not None and new_photo != firebase_user.picture:
+                raise HTTPException(status_code=422, detail=PHOTO_ONLY_BY_UPLOAD)
             result = await conn.execute(
                 query,
                 user.name,
@@ -89,15 +118,17 @@ async def update_my_user_data(
                 user.linkedin_url,
                 user.instagram_id,
                 user.facebook_id,
-                user.profile_image,
+                new_photo,
                 user.languages,
                 uid,
             )
             if result == "UPDATE 0":
                 raise HTTPException(status_code=404, detail="User not found")
+        if new_photo != old_photo:
+            await delete_profile_photo(old_photo)
 
-            logger.info(f"Successfully updated user: {uid}")
-            return JSONResponse(status_code=200, content={"message": "User updated successfully"})
+        logger.info(f"Successfully updated user: {uid}")
+        return JSONResponse(status_code=200, content={"message": "User updated successfully"})
 
     except HTTPException:
         raise
@@ -106,6 +137,60 @@ async def update_my_user_data(
         raise HTTPException(status_code=500, detail="Failed to update user. Please try again.")
 
      
+@router.post("/me/photo")
+@limiter.limit("10/hour")
+async def upload_my_photo(
+    request: Request,
+    photo: UploadFile = File(...),
+    uid: str = Depends(extract_firebase_user_uid),
+):
+    """Upload a new profile photo (JPEG/PNG under 5 MB). Replaces and deletes an uploaded one."""
+    check_image(photo)
+    pool = get_pool_from_request(request)
+    async with pool.acquire() as conn:
+        old_photo = await conn.fetchval(
+            "SELECT profile_image FROM users WHERE owner_firebase_uid = $1", uid
+        )
+    try:
+        new_photo = await upload_profile_photo(photo)
+    except Exception as e:
+        logger.error(f"Profile photo upload failed for {uid}: {type(e).__name__}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to upload photo. Please try again.")
+    try:
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                "UPDATE users SET profile_image = $1, updated_at = NOW() WHERE owner_firebase_uid = $2",
+                new_photo, uid,
+            )
+    except Exception as e:
+        logger.error(f"Saving profile photo failed for {uid}: {type(e).__name__}: {e}", exc_info=True)
+        await delete_profile_photo(new_photo)
+        raise HTTPException(status_code=500, detail="Failed to upload photo. Please try again.")
+    if result == "UPDATE 0":
+        await delete_profile_photo(new_photo)
+        raise HTTPException(status_code=404, detail="User not found")
+    await delete_profile_photo(old_photo)
+    return {"profileImage": await photo_link(new_photo)}
+
+
+@router.delete("/me/photo")
+@limiter.limit("20/hour")
+async def remove_my_photo(
+    request: Request,
+    uid: str = Depends(extract_firebase_user_uid),
+):
+    """Remove the profile photo (uploaded or Google/Facebook): the site shows the first letter."""
+    async with get_pool_from_request(request).acquire() as conn:
+        old_photo = await conn.fetchval(
+            "UPDATE users u SET profile_image = NULL, updated_at = NOW()"
+            " FROM (SELECT profile_image FROM users WHERE owner_firebase_uid = $1) old"
+            " WHERE u.owner_firebase_uid = $1 RETURNING old.profile_image",
+            uid,
+        )
+    await delete_profile_photo(old_photo)
+    return {"profileImage": None}
+
+
 @router.get("/{uid}")
 @limiter.limit("100/minute")
 async def get_user_data(
@@ -116,8 +201,9 @@ async def get_user_data(
     """
     Get another user's PUBLIC profile data (for viewing their listings)
     Returns limited public information + stats calculated from reviews.
-    Full name and photo are included only for the user themselves and the
-    other side of an accepted swap; everyone else gets the first name only.
+    Full name only for the user themselves and the other side of an accepted swap; everyone
+    else gets the first name. The photo is shown to any logged-in member (a face builds trust
+    before a swap; decided 2026-12-27), never to logged-out visitors.
     """
     async with get_pool_from_request(request).acquire() as conn:
         # Get basic user info
@@ -174,7 +260,7 @@ async def get_user_data(
         user_data = {
             "owner_firebase_uid": user_row["owner_firebase_uid"],
             "name": user_row["name"] if show_full_identity else first_name_only(user_row["name"]),
-            "profileImage": user_row["profile_image"] if show_full_identity else None,
+            "profileImage": await photo_link(user_row["profile_image"]) if viewer_uid else None,
             "languages": user_row["languages"],
             "totalReviews": total_reviews,
             "averageRating": average_rating,
@@ -288,13 +374,23 @@ async def create_user(
         user_dict["owner_firebase_uid"] = firebase_user.uid
         user_dict["email"] = firebase_user.email
         user_dict["is_email_verified"] = firebase_user.email_verified
+        # The starting photo is the Google/Facebook one from the token (none for a password
+        # account), copied once; after that only /me/photo changes it (decided 2026-12-27)
+        user_dict["profile_image"] = firebase_user.picture
 
-        # Build insert query
+        # Build insert query. Safe to call again: a second sign-up (Google sign-up clicked
+        # twice, a retry after a network error) changes nothing and answers 200, not 500.
         insert_query, insert_values = QueryBuilder.build_insert_query(user_dict, "users")
+        insert_query += " ON CONFLICT (owner_firebase_uid) DO NOTHING RETURNING owner_firebase_uid"
 
         # Execute with pool
         async with get_pool_from_request(request).acquire() as conn:
-            await conn.execute(insert_query, *insert_values)
+            created = await conn.fetchval(insert_query, *insert_values)
+        if not created:
+            return JSONResponse(
+                status_code=200,
+                content={"uid": firebase_user.uid, "message": "User already exists"},
+            )
 
         logger.info("New user UID from DB: %s", user_dict.get("owner_firebase_uid"))
         return JSONResponse(
@@ -349,6 +445,7 @@ async def delete_my_account(
 
             # Delete images from storage after DB transaction
             await delete_all_images_from_storage(deleted["photo_urls"])
+            await delete_profile_photo(deleted["profile_photo"])
 
             logger.info(f"Successfully deleted user and images for userID: {uid}")
             return JSONResponse(

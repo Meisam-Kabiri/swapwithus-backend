@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from firebase_admin import firestore
 
 from app.database.connection import get_pool_from_request
-from app.middleware.auth import extract_firebase_user_uid
+from app.middleware.auth import extract_firebase_user_uid, require_verified_email
 from app.middleware.rate_limit import limiter
 from app.services.chat_cleanup import is_closed
 from app.models.message import (
@@ -119,7 +119,7 @@ async def recipient_must_exist(request: Request, data: CreateConversationRequest
         raise HTTPException(status_code=404, detail="User not found")
 
 
-@router.post("/conversations", dependencies=[Depends(recipient_must_exist)])
+@router.post("/conversations", dependencies=[Depends(require_verified_email), Depends(recipient_must_exist)])
 @limiter.limit("10/minute")
 def create_conversation(
     request: Request,
@@ -382,7 +382,7 @@ async def get_messages(
         raise HTTPException(status_code=500, detail="Failed to fetch messages")
 
 
-@router.post("/conversations/{conversation_id}/messages")
+@router.post("/conversations/{conversation_id}/messages", dependencies=[Depends(require_verified_email)])
 @limiter.limit("20/minute")
 async def send_message(
     request: Request,
@@ -495,7 +495,7 @@ async def send_message(
 
 
 # Action-oriented endpoint: Uses POST with action verb for clarity (not pure REST, not pure RPC)
-@router.post("/conversations/{conversation_id}/media-links")
+@router.post("/conversations/{conversation_id}/media-links")  # viewing files: no confirmed email needed
 @limiter.limit("60/minute")
 async def get_media_links(
     request: Request,

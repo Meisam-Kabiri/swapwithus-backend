@@ -52,6 +52,19 @@ def all_categories_open(request):
     LIVE_CATEGORIES[:] = saved
 
 
+@pytest.fixture(autouse=True)
+def email_check_off(request):
+    """Most tests log in by overriding extract_firebase_user_uid, with no real token, so the
+    verified-email check (require_verified_email) is switched off for them. Tests marked
+    `email_check` keep the real check (test/test_verified_email_required.py)."""
+    from app.main import app
+    from app.middleware.auth import require_verified_email
+    if "email_check" not in request.keywords:
+        app.dependency_overrides[require_verified_email] = lambda: None
+    yield
+    app.dependency_overrides.pop(require_verified_email, None)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def docker_compose():
     if USE_LOCAL_STACK:

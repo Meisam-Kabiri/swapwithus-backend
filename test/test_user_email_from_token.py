@@ -137,3 +137,76 @@ async def test_existing_user_without_a_token_email_can_still_create_a_listing(cr
 
     assert response.status_code == 200, response.text
     assert (await saved_user(create_db_pool, uid))["email"] == original_email
+
+
+# GET /api/users/me keeps users.is_email_verified in step with the token: it is saved at
+# sign-up, but Firebase marks an email verified later (verification or password reset link)
+
+
+async def get_me():
+    async with client() as c:
+        return await c.get("/api/users/me")
+
+
+async def test_my_profile_saves_a_newly_verified_email(create_db_pool):
+    uid = await add_user(create_db_pool, is_email_verified=False)
+    login(uid, unique_email(), email_verified=True)
+
+    response = await get_me()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_email_verified"] is True
+    assert (await saved_user(create_db_pool, uid))["is_email_verified"] is True
+
+
+async def test_my_profile_keeps_an_unverified_email_unverified(create_db_pool):
+    uid = await add_user(create_db_pool, is_email_verified=False)
+    login(uid, unique_email(), email_verified=False)
+
+    response = await get_me()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_email_verified"] is False
+    assert (await saved_user(create_db_pool, uid))["is_email_verified"] is False
+
+
+async def test_my_profile_follows_the_token_when_it_says_unverified_again(create_db_pool):
+    # Firebase marks the email unverified again after an email change
+    uid = await add_user(create_db_pool, is_email_verified=True)
+    login(uid, unique_email(), email_verified=False)
+
+    response = await get_me()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_email_verified"] is False
+    assert (await saved_user(create_db_pool, uid))["is_email_verified"] is False
+
+
+async def test_my_profile_with_an_already_verified_email_stays_verified(create_db_pool):
+    uid = await add_user(create_db_pool, is_email_verified=True)
+    login(uid, unique_email(), email_verified=True)
+
+    response = await get_me()
+
+    assert response.status_code == 200, response.text
+    assert (await saved_user(create_db_pool, uid))["is_email_verified"] is True
+
+
+# Signing up twice (Google sign-up clicked again, a retry) is safe: 200, and nothing changes
+
+
+async def test_signing_up_again_answers_200_and_changes_nothing(create_db_pool):
+    uid, email = f"user_{uuid4()}", unique_email()
+    login(uid, email, email_verified=False)
+    first = await post_user(uid, body_email=email)
+    await create_db_pool.execute(
+        "UPDATE users SET name = 'Changed Later' WHERE owner_firebase_uid = $1", uid
+    )
+
+    again = await post_user(uid, body_email=email)
+
+    assert first.status_code == 201, first.text
+    assert again.status_code == 200, again.text
+    assert again.json()["message"] == "User already exists"
+    row = await create_db_pool.fetchrow("SELECT name FROM users WHERE owner_firebase_uid = $1", uid)
+    assert row["name"] == "Changed Later"  # the second sign-up didn't overwrite anything

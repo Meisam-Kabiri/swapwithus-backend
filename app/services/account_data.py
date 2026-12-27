@@ -126,6 +126,9 @@ async def close_account(conn, uid: str) -> dict | None:
         photo_urls = [r["public_url"] for r in await conn.fetch(
             "SELECT public_url FROM images WHERE owner_firebase_uid = $1", uid
         )]
+        profile_photo = await conn.fetchval(
+            "SELECT profile_image FROM users WHERE owner_firebase_uid = $1", uid
+        )
         listings = await conn.fetchval(f"SELECT COUNT(*) FROM ({OWN_LISTING_IDS_SQL}) l", uid)
 
         # Other people's favourites and wishlist matches of their listings (no foreign key)
@@ -151,7 +154,7 @@ async def close_account(conn, uid: str) -> dict | None:
         await conn.execute(
             """
             UPDATE users
-            SET deleted_at = NOW(), updated_at = NOW(), profile_image = NULL,
+            SET deleted_at = NOW(), updated_at = NOW(), profile_image = NULL, is_admin = FALSE,
                 linkedin_url = NULL, instagram_id = NULL, facebook_id = NULL
             WHERE owner_firebase_uid = $1
             """,
@@ -163,6 +166,7 @@ async def close_account(conn, uid: str) -> dict | None:
         "listings": listings,
         "photos": len(photo_urls),
         "photo_urls": photo_urls,
+        "profile_photo": profile_photo,  # the caller deletes it (profile_photo_service) if uploaded
         "swaps_cancelled": cancelled,
     }
 

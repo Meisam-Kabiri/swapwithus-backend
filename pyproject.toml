@@ -96,6 +96,7 @@ addopts = "-v"
 asyncio_mode = "auto"
 markers = [
     "site_categories: run with only the categories open on the site (LIVE_CATEGORIES); other tests open all of them",
+    "email_check: keep the verified-email check on (other tests switch it off)",
 ]
 # Create ONE event loop per session and reuse it for ALL tests and fixtures
 # This allows session-scoped async fixtures (like db_pool) to work across all tests

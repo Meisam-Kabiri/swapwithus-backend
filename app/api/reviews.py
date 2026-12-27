@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
-from app.middleware.auth import extract_firebase_user_uid, get_optional_firebase_uid
+from app.middleware.auth import extract_firebase_user_uid, get_optional_firebase_uid, require_verified_email
 from app.middleware.rate_limit import limiter
 from app.models.swap import ReviewCreate, ReviewUpdate
 from app.services.listing_privacy import first_name_only
@@ -77,7 +77,7 @@ async def _refresh_review_stats(conn, uid: str) -> None:
     )
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_verified_email)])
 @limiter.limit("10/hour")
 async def create_review(
     request: Request,

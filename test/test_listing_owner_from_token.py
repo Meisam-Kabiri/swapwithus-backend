@@ -44,6 +44,8 @@ async def create_home(logged_in_as, claimed_owner, email=None):
                 files=[("images", ("a.jpg", io.BytesIO(b"\xff\xd8\xffx"), "image/jpeg"))],
             )
     assert response.status_code == 200, response.text
+    # Same answer for every category (it used to say "Home listing…" even for books)
+    assert response.json()["message"] == "Listing created successfully"
     return response.json()["id"]
 
 

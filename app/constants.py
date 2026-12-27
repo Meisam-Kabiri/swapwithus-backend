@@ -52,6 +52,16 @@ ACCOUNT_HAS_NO_EMAIL = (
     "Your login didn't share an email address. Please sign up with one, or allow access to it."
 )
 
+# 422 when the profile form sends a photo address: photos are set only by uploading one
+PHOTO_ONLY_BY_UPLOAD = "Upload a photo to change it; a photo address can't be set directly."
+
+# 403 for listing, messaging, swapping, reviews and wishlists until the email is confirmed.
+# The frontend can match its start ("Please confirm your email address first") or the 403.
+EMAIL_NOT_VERIFIED = (
+    "Please confirm your email address first: open the link in the email we sent you. "
+    "Didn't get it? Click \"Resend email\" at the top of the page or in Profile > Settings."
+)
+
 # Valid table names (includes listings categories + supporting tables)
 VALID_TABLE_NAMES = ["homes", "books", "clothes", "caravans", "others", "users", "listings"]
 

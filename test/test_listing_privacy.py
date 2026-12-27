@@ -211,15 +211,17 @@ async def test_favorites_hide_exact_location(create_db_pool):
     assert not {"street_address", "postal_code", "latitude", "longitude"} & favorites[0].keys()
 
 
-async def test_public_profile_hides_surname_and_photo(create_db_pool):
+async def test_public_profile_hides_surname_and_shows_photo_only_to_members(create_db_pool):
+    # Decided 2026-12-27: a logged-in member sees the photo (trust before a swap); the surname
+    # stays hidden until an accepted swap; a logged-out visitor sees neither
     owner, _ = await make_home(create_db_pool)
     stranger = await add_user(create_db_pool)
 
-    for viewer in (None, stranger):
+    for viewer, photo in ((None, None), (stranger, "https://cdn.test/ada.jpg")):
         view_as(viewer)
         profile = await get(f"api/users/{owner}")
         assert profile["name"] == "Ada"
-        assert profile["profileImage"] is None
+        assert profile["profileImage"] == photo
 
 
 async def test_own_profile_is_complete(create_db_pool):
@@ -269,7 +271,7 @@ async def test_chat_status_decides_full_identity_and_it_stays_after_completion(
         profile = await get(f"api/users/{owner}")
 
     assert profile["name"] == ("Ada Lovelace" if revealed else "Ada")
-    assert profile["profileImage"] == ("https://cdn.test/ada.jpg" if revealed else None)
+    assert profile["profileImage"] == "https://cdn.test/ada.jpg"  # any logged-in member sees it
 
 
 async def test_being_named_in_a_chain_does_not_unlock_a_stranger(create_db_pool):
