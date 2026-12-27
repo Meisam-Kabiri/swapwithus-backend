@@ -142,10 +142,12 @@ async def create_listing(
     firebase_user: FirebaseUser = Depends(get_firebase_user),
 ):
     """
-    Create a new home listing with images.
+    Create a listing in any open category (books, clothes, others; homes and caravans are
+    closed for now, see LIVE_CATEGORIES), with its photos.
 
-    Uploads images to cloud storage in parallel, then saves listing and image
-    metadata to the database. Supports up to 20 images per listing.
+    Checks the fields for that category, the city and the photos (real JPEG/PNG, under 5 MB,
+    at most 20), uploads the photos in parallel, then saves the listing and its photo records.
+    Creates the user's row first if they don't have one yet. Needs a confirmed email.
     """
     user_uid = firebase_user.uid
 
@@ -567,7 +569,7 @@ async def delete_listing(
 
 @router.patch("/{category}/{listing_id}", dependencies=[Depends(require_verified_email)])
 @limiter.limit("10/minute")
-async def update_home_listing(
+async def update_listing(
     request: Request,
     category: str,
     listing_id: str,
@@ -576,10 +578,11 @@ async def update_home_listing(
     user_uid: str = Depends(extract_firebase_user_uid),
 ):
     """
-    Update an existing home listing.
+    Edit a listing in any open category.
 
     Supports updating listing details, adding new images, removing old images,
     and modifying image metadata. Only the owner can update their listing.
+    Needs a confirmed email.
     """
     if category not in LISTING_CATEGORIES:
         raise HTTPException(400, "Invalid category provided")
