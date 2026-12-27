@@ -317,6 +317,36 @@ async def test_banning_an_admin_from_a_report_leaves_the_report_open(create_db_p
     assert await create_db_pool.fetchval("SELECT status FROM reports WHERE id = $1", report_id) == "pending"
 
 
+async def test_resolving_with_ban_says_the_user_was_banned(create_db_pool):
+    boss = await admin(create_db_pool)
+    owner, _, report_id = await report_listing(create_db_pool)
+    await create_db_pool.execute("UPDATE reports SET reported_uid = $1 WHERE id = $2", owner, report_id)
+
+    response = await call("post", f"/api/admin/reports/{report_id}/resolve", boss, json={"action": "ban_user"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["user_banned"] is True
+    assert await create_db_pool.fetchval("SELECT is_banned FROM users WHERE owner_firebase_uid = $1", owner) is True
+
+
+async def test_a_failed_ban_still_resolves_and_says_so_in_a_200(create_db_pool):
+    # The report is resolved before the ban runs; if the ban then fails the admin must be told,
+    # in a field the page can read (not an error code it would treat as "nothing happened")
+    boss = await admin(create_db_pool)
+    owner, _, report_id = await report_listing(create_db_pool)
+    await create_db_pool.execute("UPDATE reports SET reported_uid = $1 WHERE id = $2", owner, report_id)
+
+    with patch("app.api.admin.moderation.ban_user", side_effect=moderation.ModerationError("User not found", 404)):
+        response = await call("post", f"/api/admin/reports/{report_id}/resolve", boss, json={"action": "ban_user"})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["user_banned"], body["ban_error"]) == (False, "User not found")
+    assert "wasn't banned" in body["message"]
+    assert await create_db_pool.fetchval("SELECT status FROM reports WHERE id = $1", report_id) == "resolved"
+    assert await create_db_pool.fetchval("SELECT is_banned FROM users WHERE owner_firebase_uid = $1", owner) is not True
+
+
 async def test_dismissing_a_report_keeps_the_notes(create_db_pool):
     boss = await admin(create_db_pool)
     _, _, report_id = await report_listing(create_db_pool)

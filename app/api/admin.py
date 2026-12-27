@@ -615,24 +615,29 @@ async def resolve_report(
 
     await update_chat_status(conn, cancelled_swaps)
 
-    if resolution.action == "ban_user":
-        # After the report transaction: banning has its own transaction and Firebase calls
-        try:
-            await moderation.ban_user(
-                conn, report["reported_uid"], admin_uid,
-                f"Report #{report_id}: {resolution.notes or report['report_type']}", None,
-            )
-        except moderation.ModerationError as e:
-            raise HTTPException(
-                status_code=e.status_code, detail=f"Report resolved, but the user wasn't banned: {e}"
-            )
-
-    return {
+    result = {
         "success": True,
         "message": f"Report {report_id} resolved",
         "action_taken": resolution.action,
         "resolved_by": admin_uid,
     }
+
+    if resolution.action == "ban_user":
+        # After the report transaction: banning has its own transaction and Firebase calls.
+        # The report stays resolved even if the ban fails, so this answers 200 either way and
+        # says in user_banned / ban_error whether the ban happened: the admin must see that.
+        try:
+            await moderation.ban_user(
+                conn, report["reported_uid"], admin_uid,
+                f"Report #{report_id}: {resolution.notes or report['report_type']}", None,
+            )
+            result["user_banned"] = True
+        except moderation.ModerationError as e:
+            result["user_banned"] = False
+            result["ban_error"] = str(e)
+            result["message"] = f"Report {report_id} resolved, but the user wasn't banned: {e}"
+
+    return result
 
 
 @router.post("/reports/{report_id}/dismiss")
