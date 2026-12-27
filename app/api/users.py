@@ -153,7 +153,8 @@ async def upload_my_photo(
         )
     try:
         new_photo = await upload_profile_photo(photo)
-    except Exception:
+    except Exception as e:
+        logger.error(f"Profile photo upload failed for {uid}: {type(e).__name__}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to upload photo. Please try again.")
     try:
         async with pool.acquire() as conn:
@@ -161,7 +162,8 @@ async def upload_my_photo(
                 "UPDATE users SET profile_image = $1, updated_at = NOW() WHERE owner_firebase_uid = $2",
                 new_photo, uid,
             )
-    except Exception:
+    except Exception as e:
+        logger.error(f"Saving profile photo failed for {uid}: {type(e).__name__}: {e}", exc_info=True)
         await delete_profile_photo(new_photo)
         raise HTTPException(status_code=500, detail="Failed to upload photo. Please try again.")
     if result == "UPDATE 0":
