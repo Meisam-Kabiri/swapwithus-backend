@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
-from app.middleware.auth import extract_firebase_user_uid
+from app.middleware.auth import extract_firebase_user_uid, require_verified_email
 from app.middleware.rate_limit import limiter
 from app.constants import CATEGORY_NOT_OPEN, LIVE_CATEGORIES
 from app.api.messaging import delete_new_chat_of_failed_request
@@ -61,7 +61,7 @@ def _raise_http(e: Exception) -> None:
     raise e
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_verified_email)])
 @limiter.limit("20/hour")
 async def create_swap(
     request: Request,
@@ -179,7 +179,7 @@ async def get_swap_suggestions(
         raise HTTPException(status_code=500, detail="Failed to find swap suggestions. Please try again.")
 
 
-@router.post("/suggestions/propose")
+@router.post("/suggestions/propose", dependencies=[Depends(require_verified_email)])
 @limiter.limit("20/hour")
 async def propose_suggested_swap(
     request: Request,
@@ -223,8 +223,8 @@ async def get_swap(
         raise HTTPException(status_code=500, detail="Failed to fetch swap. Please try again.")
 
 
-@router.post("/{chain_id}/accept")
-@router.patch("/{chain_id}/accept")
+@router.post("/{chain_id}/accept", dependencies=[Depends(require_verified_email)])
+@router.patch("/{chain_id}/accept", dependencies=[Depends(require_verified_email)])
 @limiter.limit("60/minute")
 async def accept_swap(
     request: Request,

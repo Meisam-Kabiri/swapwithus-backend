@@ -18,7 +18,7 @@ from app.constants import (ACCOUNT_HAS_NO_EMAIL, CATEGORY_NOT_OPEN, LISTING_CATE
 from app.database.connection import get_pool_from_request
 from app.database.query_builder import QueryBuilder
 from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_firebase_user,
-                                 get_optional_firebase_uid)
+                                 get_optional_firebase_uid, require_verified_email)
 from app.middleware.rate_limit import limiter
 from app.models.image import ImageMetadataCollection
 from app.models.listing_registry import LISTING_MODELS
@@ -154,7 +154,7 @@ async def get_my_all_listings(
         raise HTTPException(status_code=500, detail="Failed to fetch listings")
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_verified_email)])
 @limiter.limit("15/hour")
 async def create_listing(
     request: Request,
@@ -586,7 +586,7 @@ async def delete_listing(
     }
 
 
-@router.patch("/{category}/{listing_id}")
+@router.patch("/{category}/{listing_id}", dependencies=[Depends(require_verified_email)])
 @limiter.limit("10/minute")
 async def update_home_listing(
     request: Request,

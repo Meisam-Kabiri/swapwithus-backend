@@ -6,6 +6,7 @@ from fastapi import HTTPException, Request
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
 
+from app.constants import EMAIL_NOT_VERIFIED
 from app.logging_config import set_log_user
 from app.services.moderation import account_block
 
@@ -38,6 +39,11 @@ def _decode_firebase_token(request: Request) -> dict:
     Verify the Firebase token and return its contents
     Raises HTTPException if token is invalid or missing
     """
+    # Several checks can run on one request (login, verified email): decode the token once
+    cached = getattr(request.state, "firebase_token", None)
+    if cached is not None:
+        return cached
+
     auth_header = request.headers.get("Authorization")
 
     if not auth_header or not auth_header.startswith("Bearer "):
@@ -52,6 +58,7 @@ def _decode_firebase_token(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     set_log_user(decoded_token["uid"])
+    request.state.firebase_token = decoded_token
     return decoded_token
 
 
@@ -102,4 +109,17 @@ async def get_optional_firebase_uid(request: Request) -> str | None:
     except HTTPException:
         return None
 
+
+async def require_verified_email(request: Request) -> None:
+    """
+    Refuse (403) a user whose email isn't confirmed yet, from the token's email_verified.
+
+    Put on listing, messaging, swap, review and wishlist endpoints next to the login check,
+    as dependencies=[Depends(require_verified_email)]. Same rule for every login method:
+    Google confirms the email itself; password and Facebook accounts confirm it through
+    the link Firebase emails. Browsing, the profile, reading chats, favorites, reports and
+    declining or cancelling a swap stay open.
+    """
+    if not _decode_firebase_token(request).get("email_verified", False):
+        raise HTTPException(status_code=403, detail=EMAIL_NOT_VERIFIED)
 

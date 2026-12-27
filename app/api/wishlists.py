@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.database.connection import get_pool_from_request
-from app.middleware.auth import extract_firebase_user_uid
+from app.middleware.auth import extract_firebase_user_uid, require_verified_email
 from app.middleware.rate_limit import limiter
 from app.models.wishlist import WishlistCreate, WishlistUpdate
 
@@ -27,7 +27,7 @@ def snake_to_camel_dict(data):
     return result
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_verified_email)])
 @limiter.limit("20/hour")
 async def create_wishlist(
     request: Request,
