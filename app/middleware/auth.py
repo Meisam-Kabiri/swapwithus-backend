@@ -1,3 +1,4 @@
+import logging
 import os
 from dataclasses import dataclass
 
@@ -9,6 +10,13 @@ from firebase_admin import credentials
 from app.constants import EMAIL_NOT_VERIFIED
 from app.logging_config import set_log_user
 from app.services.moderation import account_block
+
+logger = logging.getLogger(__name__)
+
+# Token refusals that are part of normal life (expired, signed out, a bad or old token):
+# logged as info. Anything else (e.g. Firebase's signing keys can't be downloaded) means nobody
+# can log in, so it is a warning.
+_NORMAL_TOKEN_ERRORS = (firebase_auth.InvalidIdTokenError, firebase_auth.UserDisabledError)
 
 # A banned user may still delete their account (their right to erasure)
 _ALLOWED_WHILE_BANNED = {("DELETE", "/api/users/me")}
@@ -53,8 +61,13 @@ def _decode_firebase_token(request: Request) -> dict:
 
     try:
         decoded_token = firebase_auth.verify_id_token(token)
-    except Exception:
-        # Don't expose Firebase error details to user
+    except Exception as e:
+        # Only the error type goes to the log, never the token (it is a secret); the user
+        # gets no Firebase details
+        if isinstance(e, _NORMAL_TOKEN_ERRORS):
+            logger.info("Login token refused: %s", type(e).__name__)
+        else:
+            logger.warning("Login token check failed: %s", type(e).__name__)
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     set_log_user(decoded_token["uid"])
