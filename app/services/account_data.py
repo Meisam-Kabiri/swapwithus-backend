@@ -154,7 +154,7 @@ async def close_account(conn, uid: str) -> dict | None:
         await conn.execute(
             """
             UPDATE users
-            SET deleted_at = NOW(), updated_at = NOW(), profile_image = NULL,
+            SET deleted_at = NOW(), updated_at = NOW(), profile_image = NULL, is_admin = FALSE,
                 linkedin_url = NULL, instagram_id = NULL, facebook_id = NULL
             WHERE owner_firebase_uid = $1
             """,

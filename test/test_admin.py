@@ -93,6 +93,32 @@ async def test_a_logged_in_user_without_a_users_row_is_not_an_admin(create_db_po
     assert response.status_code == 403
 
 
+async def test_a_deleted_account_is_never_an_admin(create_db_pool):
+    # e.g. an account deleted before is_admin was cleared, whose login still works
+    deleted_admin = await admin(create_db_pool)
+    await create_db_pool.execute(
+        "UPDATE users SET deleted_at = NOW() WHERE owner_firebase_uid = $1", deleted_admin
+    )
+
+    response = await call("get", "/api/admin/stats", deleted_admin)
+
+    assert response.status_code == 403
+
+
+async def test_an_admin_deleting_their_own_account_loses_admin_rights(create_db_pool):
+    # Allowed on purpose (decided 2026-12-27): admin is set up again by hand afterwards
+    me = await admin(create_db_pool)
+
+    deleted = await call("delete", "/api/users/me", me)
+    after = await call("get", "/api/admin/stats", me)
+
+    assert deleted.status_code == 200, deleted.text
+    assert await create_db_pool.fetchval(
+        "SELECT is_admin FROM users WHERE owner_firebase_uid = $1", me
+    ) is False
+    assert after.status_code == 403
+
+
 # ---------- bans are enforced ----------
 
 async def test_a_banned_user_cannot_use_logged_in_endpoints(create_db_pool):
