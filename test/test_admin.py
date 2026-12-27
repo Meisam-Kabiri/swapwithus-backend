@@ -293,6 +293,41 @@ async def test_resolving_a_report_can_remove_the_listing(create_db_pool):
     assert await log_entries(create_db_pool, report_id) == ["resolve_report"]
 
 
+async def test_removing_a_reported_listing_cancels_its_open_swaps(create_db_pool, setup):
+    boss = await admin(create_db_pool)
+    owner, jacket, report_id = await report_listing(create_db_pool)
+    asker = await add_user(create_db_pool)
+    mine = await add_listing(create_db_pool, asker, "clothes", num_images=0)
+    chain = (await call("post", "/api/swaps", asker, json={
+        "myListingId": mine, "myListingCategory": "clothes",
+        "theirListingId": jacket, "theirListingCategory": "clothes",
+    })).json()["chain_id"]
+
+    resolved = await call("post", f"/api/admin/reports/{report_id}/resolve", boss, json={"action": "delete_content"})
+
+    assert resolved.status_code == 200, resolved.text
+    assert await create_db_pool.fetchval("SELECT status FROM swap_chains WHERE chain_id = $1", chain) == "cancelled"
+    # the asker's own listing is untouched
+    assert await create_db_pool.fetchval("SELECT status FROM clothes WHERE listing_id = $1", mine) == "published"
+
+
+async def test_resolving_with_other_or_warn_only_records_it(create_db_pool):
+    boss = await admin(create_db_pool)
+    for action in ("other", "warn"):
+        owner, jacket, report_id = await report_listing(create_db_pool)
+        resolved = await call("post", f"/api/admin/reports/{report_id}/resolve", boss,
+                              json={"action": action, "notes": "Talked to them by email"})
+
+        assert resolved.status_code == 200, resolved.text
+        row = await create_db_pool.fetchrow(
+            "SELECT status, resolution_action, resolution_notes FROM reports WHERE id = $1", report_id)
+        assert tuple(row) == ("resolved", action, "Talked to them by email")
+        # nothing else happens: the listing stays up and the owner isn't banned
+        assert await create_db_pool.fetchval("SELECT status FROM clothes WHERE listing_id = $1", jacket) == "published"
+        assert await create_db_pool.fetchval("SELECT is_banned FROM users WHERE owner_firebase_uid = $1", owner) is not True
+        assert await log_entries(create_db_pool, report_id) == ["resolve_report"]
+
+
 async def test_a_removed_listing_can_be_restored(create_db_pool):
     boss = await admin(create_db_pool)
     _, jacket, _ = await report_listing(create_db_pool)
