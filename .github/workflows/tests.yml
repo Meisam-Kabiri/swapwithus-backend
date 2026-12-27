@@ -102,3 +102,4 @@ jobs:
           test/test_chat_cleanup.py
           test/test_closed_accounts.py
           test/test_create_tables.py
+          test/test_bank_check.py

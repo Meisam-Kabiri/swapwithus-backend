@@ -49,6 +49,7 @@ EXPORT_QUERIES = {
         SELECT id, reported_uid, reported_listing_id, reported_swap_id, report_type, status, created_at
         FROM reports WHERE reported_uid = $1 ORDER BY created_at
     """,
+    "bank_checks": "SELECT * FROM bank_checks WHERE user_uid = $1 ORDER BY created_at",
     "moderation_history": """
         SELECT action, reason, created_at FROM admin_actions
         WHERE target_type = 'user' AND target_id = $1 ORDER BY created_at
@@ -114,7 +115,7 @@ async def close_account(conn, uid: str) -> dict | None:
     returned URLs), favourites (theirs and others' of their listings), wishlists and their matches,
     profile photo and social links. Open swaps are cancelled.
     Kept, hidden (up to 2 years): name, email, phone, reviews they wrote and received,
-    reports, bans, finished swaps. Firestore chats are not touched here (chat_cleanup.py).
+    reports, bans, finished swaps, bank checks. Firestore chats are not touched here (chat_cleanup.py).
 
     Returns what was removed, or None if there's no open account with this id.
     """

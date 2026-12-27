@@ -14,6 +14,7 @@ from app.middleware.auth import (FirebaseUser, extract_firebase_user_uid, get_fi
 from app.middleware.rate_limit import limiter
 from app.models.user import UserCreate, UserUpdate
 from app.services.account_data import close_account
+from app.services.bank_check import is_open_to_all
 from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.gcp_image_service import delete_all_images_from_storage
 from app.services.profile_photo_service import (delete_profile_photo, is_link_to, photo_link,
@@ -47,7 +48,7 @@ async def get_my_user_data(
     query = """
         SELECT owner_firebase_uid, email, name, profile_image, phone_country_code, phone_number,
                linkedin_url, instagram_id, facebook_id, languages, created_at, updated_at,
-               is_email_verified
+               is_email_verified, is_banking_verified
         FROM users
         WHERE owner_firebase_uid = $1
     """
@@ -87,7 +88,9 @@ async def update_my_user_data(
     query = """
         UPDATE users
         SET
-            name = $1,
+            -- the bank check was for the old name
+            is_banking_verified = is_banking_verified AND name IS NOT DISTINCT FROM $1::text,
+            name = $1::text,
             phone_country_code = $2,
             phone_number = $3,
             linkedin_url = $4,
@@ -208,7 +211,7 @@ async def get_user_data(
     async with get_pool_from_request(request).acquire() as conn:
         # Get basic user info
         user_row = await conn.fetchrow(
-            "SELECT owner_firebase_uid, name, profile_image, languages FROM users"
+            "SELECT owner_firebase_uid, name, profile_image, languages, is_banking_verified FROM users"
             " WHERE owner_firebase_uid = $1 AND deleted_at IS NULL",  # a deleted account has no profile
             uid
         )
@@ -267,7 +270,9 @@ async def get_user_data(
             "totalSwapsCompleted": total_swaps,
             "itemsGiven": items_given,  # given away for free
             "totalThanks": total_thanks,  # thank-you notes received
-            "trustScore": trust_score
+            "trustScore": trust_score,
+            # hidden while only admins are trying the check
+            "bankChecked": bool(user_row["is_banking_verified"]) and is_open_to_all(),
         }
 
         return user_data
