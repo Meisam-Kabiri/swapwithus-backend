@@ -370,7 +370,7 @@ async def create_listing(
 
         return {
             "id": str(generated_listing_id),
-            "message": "Home listing created successfully",
+            "message": "Listing created successfully",
             "image_count": len(uploaded_urls),
         }
 
