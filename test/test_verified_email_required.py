@@ -6,7 +6,7 @@ the Firebase token, so these tests send a token through the real login code and 
 Firebase's signature check.
 """
 from test.factories import add_user
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -114,8 +114,11 @@ async def test_unconfirmed_email_can_still_load_photos_in_their_chats(create_db_
     # media-links only signs links to files already in a chat (viewing, not sending)
     uid = await add_user(create_db_pool, is_email_verified=False)
 
-    response, _ = await call(uid, False, "POST", f"/api/messaging/conversations/{SOME_ID}/media-links",
-                             json={"refs": ["x"]})
+    chats = MagicMock()  # Firestore is faked: the test is only about getting past the email check
+    chats.collection.return_value.document.return_value.get.return_value.exists = False
+    with patch("app.api.messaging.db", chats):
+        response, _ = await call(uid, False, "POST", f"/api/messaging/conversations/{SOME_ID}/media-links",
+                                 json={"refs": ["x"]})
 
-    assert response.status_code != 403 or response.json()["detail"] != EMAIL_NOT_VERIFIED, response.text
+    assert response.status_code == 404, response.text  # reached the chat lookup: not refused for the email
 

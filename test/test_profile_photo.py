@@ -239,8 +239,10 @@ async def test_a_logged_in_stranger_sees_the_photo_but_not_the_surname(create_db
     await set_photo(create_db_pool, owner, name)
     stranger = await add_user(create_db_pool)
     login(stranger)
-    async with client() as c:
-        profile = await c.get(f"/api/users/{owner}")
+    # no accepted chats between them (Firestore faked, as in test_listing_privacy.py)
+    with patch("app.services.listing_privacy._accepted_conversations", return_value=[]):
+        async with client() as c:
+            profile = await c.get(f"/api/users/{owner}")
     assert profile.status_code == 200, profile.text
     assert profile.json()["profileImage"] == signed(name)
     assert profile.json()["name"] == "Ada"
