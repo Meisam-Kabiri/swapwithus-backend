@@ -1,4 +1,3 @@
-import logging
 import os
 
 from fastapi import Request, Response
@@ -6,8 +5,6 @@ from fastapi.responses import JSONResponse
 from firebase_admin import auth as firebase_auth  # type: ignore
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-
-logger = logging.getLogger(__name__)
 
 redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
 # redis_client = Redis.from_url(redis_url, decode_responses=True)
@@ -24,12 +21,6 @@ def client_ip(request: Request) -> str:
     Anywhere else (local, tests) or without the header: the connection's address, as before.
     """
     if os.getenv("K_SERVICE"):
-        # TEMPORARY (2026-12-27): see what Google really sends, to confirm the last entry is the
-        # visitor. Contains IP addresses: remove in the next release.
-        logger.info(
-            "Rate-limit address check: X-Forwarded-For=%r connection=%s",
-            request.headers.get("x-forwarded-for"), request.client.host if request.client else None,
-        )
         entries = [e.strip() for e in request.headers.get("x-forwarded-for", "").split(",") if e.strip()]
         if entries:
             return entries[-1]
