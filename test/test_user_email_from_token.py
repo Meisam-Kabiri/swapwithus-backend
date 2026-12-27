@@ -190,3 +190,23 @@ async def test_my_profile_with_an_already_verified_email_stays_verified(create_d
 
     assert response.status_code == 200, response.text
     assert (await saved_user(create_db_pool, uid))["is_email_verified"] is True
+
+
+# Signing up twice (Google sign-up clicked again, a retry) is safe: 200, and nothing changes
+
+
+async def test_signing_up_again_answers_200_and_changes_nothing(create_db_pool):
+    uid, email = f"user_{uuid4()}", unique_email()
+    login(uid, email, email_verified=False)
+    first = await post_user(uid, body_email=email)
+    await create_db_pool.execute(
+        "UPDATE users SET name = 'Changed Later' WHERE owner_firebase_uid = $1", uid
+    )
+
+    again = await post_user(uid, body_email=email)
+
+    assert first.status_code == 201, first.text
+    assert again.status_code == 200, again.text
+    assert again.json()["message"] == "User already exists"
+    row = await create_db_pool.fetchrow("SELECT name FROM users WHERE owner_firebase_uid = $1", uid)
+    assert row["name"] == "Changed Later"  # the second sign-up didn't overwrite anything

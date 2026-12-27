@@ -376,12 +376,19 @@ async def create_user(
         # account), copied once; after that only /me/photo changes it (decided 2026-12-27)
         user_dict["profile_image"] = firebase_user.picture
 
-        # Build insert query
+        # Build insert query. Safe to call again: a second sign-up (Google sign-up clicked
+        # twice, a retry after a network error) changes nothing and answers 200, not 500.
         insert_query, insert_values = QueryBuilder.build_insert_query(user_dict, "users")
+        insert_query += " ON CONFLICT (owner_firebase_uid) DO NOTHING RETURNING owner_firebase_uid"
 
         # Execute with pool
         async with get_pool_from_request(request).acquire() as conn:
-            await conn.execute(insert_query, *insert_values)
+            created = await conn.fetchval(insert_query, *insert_values)
+        if not created:
+            return JSONResponse(
+                status_code=200,
+                content={"uid": firebase_user.uid, "message": "User already exists"},
+            )
 
         logger.info("New user UID from DB: %s", user_dict.get("owner_firebase_uid"))
         return JSONResponse(
