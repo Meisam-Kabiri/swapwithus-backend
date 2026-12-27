@@ -11,7 +11,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import app
-from app.middleware.auth import extract_firebase_user_uid
+from app.middleware.auth import FirebaseUser, get_firebase_user
 from app.models.utils import snake_to_camel
 
 PROFILE = """
@@ -40,8 +40,8 @@ def rate_limiter_off():
     app.dependency_overrides.clear()
 
 
-async def save(uid, body):
-    app.dependency_overrides[extract_firebase_user_uid] = lambda: uid
+async def save(uid, body, picture=None):
+    app.dependency_overrides[get_firebase_user] = lambda: FirebaseUser(uid, None, True, None, picture)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         return await c.patch("/api/users/me", json=body)
 

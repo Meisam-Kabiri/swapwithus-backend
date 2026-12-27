@@ -34,7 +34,7 @@ class UserUpdate(BaseModel):
     linkedin_url: Annotated[str, Field(max_length=200, min_length=5)] | None
     instagram_id: Annotated[str, Field(max_length=100, min_length=2)] | None
     facebook_id: Annotated[str, Field(max_length=100, min_length=2)] | None
-    profile_image: Annotated[str, Field(max_length=500)] | None
+    profile_image: Annotated[str, Field(max_length=2048)] | None  # sent back as shown: a 1-hour signed link is ~1000 chars
     languages: list[str] | None
 
     @field_validator("*", mode="before")

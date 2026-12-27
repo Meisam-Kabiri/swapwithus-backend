@@ -53,10 +53,11 @@ if [ ! -f "${LOCAL_GCS_SIGNING_KEY}" ]; then
   python "${REPO_ROOT}/scripts/dev/gen-local-gcs-key.py" "${LOCAL_GCS_SIGNING_KEY}"
 fi
 
-# Two buckets: listing photos, and chat media (photos, videos and voice messages in chats,
-# app/services/messaging_media_service.py)
+# Three buckets: listing photos, chat media (photos, videos and voice messages in chats,
+# app/services/messaging_media_service.py), and profile photos (app/services/profile_photo_service.py)
 CHAT_MEDIA_BUCKET="${FIREBASE_STORAGE_BUCKET:-swapwithus-project.firebasestorage.app}"
-for bucket in "${GOOGLE_CLOUD_STORAGE_BUCKET}" "${CHAT_MEDIA_BUCKET}"; do
+PROFILE_PHOTOS_BUCKET="${PROFILE_PHOTOS_BUCKET:-swapwithus-profile-photos}"
+for bucket in "${GOOGLE_CLOUD_STORAGE_BUCKET}" "${CHAT_MEDIA_BUCKET}" "${PROFILE_PHOTOS_BUCKET}"; do
   echo "🪣 Ensuring bucket '${bucket}' exists in the emulator..."
   curl -fs -X POST "${STORAGE_EMULATOR_HOST}/storage/v1/b?project=local-dev" \
     -H "Content-Type: application/json" \

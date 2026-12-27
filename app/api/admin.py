@@ -33,6 +33,7 @@ from app.services import account_data, moderation
 from app.services.chat_cleanup import close_chats_of_deleted_user
 from app.services.chat_status import update_chat_status
 from app.services.gcp_image_service import delete_all_images_from_storage
+from app.services.profile_photo_service import delete_profile_photo
 
 logger = logging.getLogger(__name__)
 
@@ -398,9 +399,11 @@ async def delete_user(
         if deleted is None:
             raise HTTPException(status_code=404, detail="User not found")
         photo_urls = deleted.pop("photo_urls")
+        profile_photo = deleted.pop("profile_photo")
         await moderation.log_admin_action(conn, admin_uid, "delete_user", "user", user_id, body.reason, deleted)
 
     photos_removed = await delete_all_images_from_storage(photo_urls)
+    await delete_profile_photo(profile_photo)
     login_deleted = await moderation._firebase(moderation.firebase_auth.delete_user, user_id)
     return {
         "success": True,

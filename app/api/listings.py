@@ -33,34 +33,13 @@ from app.services.swap_chain_service import (cancel_pending_requests_for_listing
 from app.services.listing_privacy import (OWNER_DETAIL_FIELDS, PRIVATE_LISTING_FIELDS,
                                           can_view_exact_location)
 from app.services.wishlist_matcher import match_new_listing_against_wishlists
+from app.utils.image_check import check_image
 from app.utils.cdn_auth import build_cdn_image_url, cdn_url_sql
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 router = APIRouter(prefix="/listings", tags=["listings"])
-
-# First bytes of every real JPEG and PNG file. The content type comes from the browser and
-# can say anything, so the file itself is checked too.
-IMAGE_SIGNATURES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
-
-
-def _check_image(image: UploadFile) -> None:
-    """Refuse anything that isn't a real JPEG or PNG under 5 MB."""
-    signature = IMAGE_SIGNATURES.get(image.content_type or "")
-    if signature is None:
-        raise HTTPException(400, "Only JPEG and PNG images are allowed")
-
-    image.file.seek(0)
-    if image.file.read(len(signature)) != signature:
-        raise HTTPException(400, "Only JPEG and PNG images are allowed")
-
-    image.file.seek(0, 2)  # Move to end of file to get size
-    size = image.file.tell()
-    image.file.seek(0)  # Reset to start for future reads
-    if size > MAX_IMAGE_BYTES:
-        raise HTTPException(400, "Each image must be less than 5MB")
 
 
 def _parse_listing(model: type[BaseModel], listing_json: str) -> BaseModel:
@@ -219,7 +198,7 @@ async def create_listing(
             raise HTTPException(400, "Image count doesn't match metadata count")
 
         for image in images:
-            _check_image(image)
+            check_image(image)
 
         generated_listing_id = str(uuid.uuid4())
         listing_data_dict["listing_id"] = generated_listing_id
@@ -695,7 +674,7 @@ async def update_home_listing(
         raise HTTPException(400, "Maximum 20 new images allowed")
 
     for _, image in new_images_with_metadata:
-        _check_image(image)
+        check_image(image)
 
     logger.info(
         f"Updating listing {listing_id}: {new_images_count} new images, {len(deleted_urls)} to delete"
